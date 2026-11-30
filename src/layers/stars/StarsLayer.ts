@@ -1,0 +1,168 @@
+import { AdditiveBlending, BufferAttribute, BufferGeometry, Points, ShaderMaterial, Vector3 } from 'three';
+import type { FrameContext } from '../../engine/FrameContext';
+import { Layer } from '../../engine/Layer';
+import { SUN_GALACTIC_LY } from '../../engine/frames';
+import { bvToRgb } from '../../engine/photometry';
+import { METERS_PER_LY } from '../../engine/units';
+import {
+  LOGDEPTH_FRAG,
+  LOGDEPTH_FRAG_PARS,
+  LOGDEPTH_VERT,
+  LOGDEPTH_VERT_PARS,
+  POINT_SPRITE_GLSL,
+  SPRITE_SHAPE_GLSL,
+} from '../shared/glsl';
+
+export interface StarData {
+  /** Galactic xyz relative to the Sun, light-years (3 per star). */
+  positions: Float32Array;
+  /** Absolute V magnitude (1 per star). */
+  absMag: Float32Array;
+  /** Linear RGB (3 per star). */
+  colors: Float32Array;
+  /** bit0 = the Sun (1 per star). */
+  flags?: Uint8Array;
+}
+
+const _offset = new Vector3();
+
+/**
+ * Star field in the galactic frame (light-years). Each star's apparent
+ * magnitude is computed on the GPU from its absolute magnitude and its
+ * distance to the camera, so constellations look right from Earth and distort
+ * correctly as you fly away.
+ */
+export class StarsLayer extends Layer {
+  readonly name = 'stars';
+  readonly unitMeters = METERS_PER_LY;
+  private points: Points | null = null;
+  readonly material: ShaderMaterial;
+  /** Overall visibility multiplier (fades the catalogue out beyond its extent). */
+  fade = 1;
+  /** Number of stars loaded. */
+  count = 0;
+
+  constructor() {
+    super();
+    this.material = new ShaderMaterial({
+      uniforms: {
+        uPixelRatio: { value: 1 },
+        uLimitMag: { value: 6.2 },
+        uMinSize: { value: 1.9 },
+        uFade: { value: 1 },
+        /** The Sun's star point fades in beyond this distance (ly); closer, the Solar layer draws it. */
+        uSunCut: { value: 0.015 },
+      },
+      vertexShader: /* glsl */ `
+        ${LOGDEPTH_VERT_PARS}
+        ${POINT_SPRITE_GLSL}
+        attribute float aAbsMag;
+        attribute vec3 aColor;
+        attribute float aFlags;
+        uniform float uPixelRatio;
+        uniform float uLimitMag;
+        uniform float uMinSize;
+        uniform float uFade;
+        uniform float uSunCut;
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mv;
+          float dLy = length(mv.xyz);
+          float dPc = max(dLy / 3.26156, 1e-12);
+          float mag = aAbsMag + 5.0 * log(dPc) / log(10.0) - 5.0;
+          vec3 s = pointSpriteForMagnitude(mag, uLimitMag, uMinSize);
+          float sunCut = mod(aFlags, 2.0) > 0.5 ? smoothstep(uSunCut * 0.5, uSunCut, dLy) : 1.0;
+          vAlpha = s.y * uFade * sunCut;
+          gl_PointSize = vAlpha > 0.003 ? s.x * uPixelRatio : 0.0;
+          vColor = aColor * s.z;
+          ${LOGDEPTH_VERT}
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        ${LOGDEPTH_FRAG_PARS}
+        ${SPRITE_SHAPE_GLSL}
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          ${LOGDEPTH_FRAG}
+          float f = spriteFalloff(gl_PointCoord);
+          if (f * vAlpha < 0.002) discard;
+          gl_FragColor = vec4(vColor * f * vAlpha, 1.0);
+        }
+      `,
+      blending: AdditiveBlending,
+      depthWrite: false,
+      depthTest: false,
+      transparent: true,
+    });
+  }
+
+  setData(data: StarData): void {
+    if (this.points) {
+      this.scene.remove(this.points);
+      this.points.geometry.dispose();
+    }
+    const g = new BufferGeometry();
+    g.setAttribute('position', new BufferAttribute(data.positions, 3));
+    g.setAttribute('aAbsMag', new BufferAttribute(data.absMag, 1));
+    g.setAttribute('aColor', new BufferAttribute(data.colors, 3));
+    const flags = new Float32Array(data.absMag.length);
+    if (data.flags) for (let i = 0; i < flags.length; i++) flags[i] = data.flags[i];
+    g.setAttribute('aFlags', new BufferAttribute(flags, 1));
+    this.count = data.absMag.length;
+    this.points = new Points(g, this.material);
+    this.points.frustumCulled = false;
+    this.scene.add(this.points);
+  }
+
+  update(ctx: FrameContext): void {
+    const cam = ctx.camera;
+    // Distance from the Sun in ly: the catalogue covers the Solar neighbourhood.
+    _offset.copy(SUN_GALACTIC_LY).sub(cam.galactic);
+    const dSun = _offset.length();
+    this.fade = 1 - smooth(8_000, 40_000, dSun);
+    this.active = this.fade > 0.001 && this.points !== null;
+    if (!this.active || !this.points) return;
+    this.points.position.copy(_offset);
+    // Catalogue is sorted brightest-first, so quality tiers just draw a prefix.
+    this.points.geometry.setDrawRange(0, Math.ceil(this.count * ctx.quality.starFraction));
+    const u = this.material.uniforms;
+    u.uPixelRatio.value = ctx.pixelRatio;
+    u.uFade.value = this.fade * (1 - 0.985 * ctx.skyBrightness);
+    this.syncCamera(ctx, cam.quatGal, 1e-9, 1e6);
+  }
+}
+
+function smooth(a: number, b: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Placeholder star field (replaced by the HYG catalogue once loaded). */
+export function proceduralStars(n: number, seed = 1): StarData {
+  let s = seed;
+  const rnd = () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+  const positions = new Float32Array(n * 3);
+  const absMag = new Float32Array(n);
+  const colors = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const r = 1_500 * Math.cbrt(rnd());
+    const z = 2 * rnd() - 1;
+    const phi = 2 * Math.PI * rnd();
+    const q = Math.sqrt(1 - z * z);
+    positions[i * 3] = r * q * Math.cos(phi);
+    positions[i * 3 + 1] = r * q * Math.sin(phi);
+    positions[i * 3 + 2] = r * z * 0.4;
+    absMag[i] = -4 + 12 * Math.pow(rnd(), 0.6);
+    const [cr, cg, cb] = bvToRgb(-0.2 + 1.8 * rnd());
+    colors[i * 3] = cr * cr;
+    colors[i * 3 + 1] = cg * cg;
+    colors[i * 3 + 2] = cb * cb;
+  }
+  return { positions, absMag, colors };
+}

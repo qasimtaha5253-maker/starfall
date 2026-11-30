@@ -1,0 +1,90 @@
+import { create } from 'zustand';
+
+/** Live camera/scene telemetry published by the engine at ~10 Hz. */
+export interface Telemetry {
+  /** Metres above the nearest surface. */
+  altitude: number;
+  nearestBody: string;
+  /** Human-readable reference frame. */
+  frame: string;
+  lat: number | null;
+  lon: number | null;
+  /** Degrees, 0 = north. */
+  heading: number;
+  /** Degrees, −90 = looking straight down. */
+  pitch: number;
+  /** m/s relative to the nearest body. */
+  speed: number;
+  distanceFromEarth: number;
+  distanceFromSun: number;
+  fps: number;
+  layers: number;
+  /** Simulation time, ms since epoch. */
+  simTime: number;
+}
+
+export interface TilesAttribution {
+  source: 'google' | 'imagery';
+  logo: boolean;
+  text: string;
+}
+
+export interface StarfallState {
+  telemetry: Telemetry;
+  setTelemetry: (t: Telemetry) => void;
+  /** Data attribution for whatever map tiles are on screen (null when none). */
+  attribution: TilesAttribution | null;
+  setAttribution: (a: TilesAttribution | null) => void;
+  /** Developer notice (e.g. missing API key). */
+  devNotice: string | null;
+  setDevNotice: (n: string | null) => void;
+  /** Selected object id ("body:mars", "star:123", …) or null. */
+  selection: string | null;
+  setSelection: (id: string | null) => void;
+  /** Navigation mode. */
+  mode: 'orbit' | 'free' | 'tour';
+  setMode: (m: 'orbit' | 'free' | 'tour') => void;
+  /** Name of the flight destination while flying, else null. */
+  flying: string | null;
+  setFlying: (name: string | null) => void;
+  /** Free-flight throttle 0..1. */
+  throttle: number;
+  setThrottle: (t: number) => void;
+  /** Tour picker visibility. */
+  tourMenuOpen: boolean;
+  setTourMenuOpen: (open: boolean) => void;
+}
+
+export const useStore = create<StarfallState>()((set) => ({
+  telemetry: {
+    altitude: 0,
+    nearestBody: 'Earth',
+    frame: '',
+    lat: null,
+    lon: null,
+    heading: 0,
+    pitch: -90,
+    speed: 0,
+    distanceFromEarth: 0,
+    distanceFromSun: 0,
+    fps: 0,
+    layers: 0,
+    simTime: Date.now(),
+  },
+  setTelemetry: (telemetry) => set({ telemetry }),
+  attribution: null,
+  setAttribution: (a) =>
+    set((s) => (s.attribution?.text === a?.text && s.attribution?.logo === a?.logo ? s : { attribution: a })),
+  devNotice: null,
+  setDevNotice: (devNotice) => set({ devNotice }),
+  selection: null,
+  setSelection: (selection) => set({ selection }),
+  mode: 'orbit',
+  setMode: (mode) => set({ mode }),
+  flying: null,
+  setFlying: (flying) => set({ flying }),
+  throttle: 0.5,
+  setThrottle: (throttle) => set({ throttle }),
+  tourMenuOpen: false,
+  setTourMenuOpen: (tourMenuOpen) => set({ tourMenuOpen }),
+}));

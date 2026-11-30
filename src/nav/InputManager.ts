@@ -1,0 +1,199 @@
+/**
+ * Unified pointer / touch / wheel / keyboard input. Converts raw DOM events
+ * into high-level gestures for whichever controller is active.
+ */
+export type DragButton = 'primary' | 'secondary';
+
+export interface GestureHandler {
+  /** Wheel zoom: `amount` > 0 zooms in (natural-log units). */
+  onZoom?(amount: number, x: number, y: number): void;
+  onDragStart?(button: DragButton, x: number, y: number): void;
+  onDrag?(button: DragButton, x: number, y: number, dx: number, dy: number): void;
+  onDragEnd?(button: DragButton): void;
+  /** Two-finger gesture deltas since the previous event. */
+  onPinch?(cx: number, cy: number, scale: number, rotation: number, dx: number, dy: number): void;
+  onPinchStart?(cx: number, cy: number): void;
+  onPinchEnd?(): void;
+  onTap?(x: number, y: number): void;
+  onDoubleTap?(x: number, y: number): void;
+}
+
+interface PointerInfo {
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+  startTime: number;
+  button: number;
+}
+
+const TAP_MAX_MOVE = 8;
+const TAP_MAX_TIME = 350;
+const DOUBLE_TAP_TIME = 320;
+
+export class InputManager {
+  handler: GestureHandler | null = null;
+  /** Called on any user input (used to cancel flights). */
+  onAnyInput: (() => void) | null = null;
+  readonly keys = new Set<string>();
+  private readonly pointers = new Map<number, PointerInfo>();
+  private dragButton: DragButton | null = null;
+  private pinchPrev: { d: number; a: number; cx: number; cy: number } | null = null;
+  private lastTap = { time: 0, x: 0, y: 0 };
+  private moved = false;
+  /** Disabled while e.g. pointer-lock free-flight handles the mouse itself. */
+  enabled = true;
+  readonly listeners: Array<() => void> = [];
+  /** Raw mouse movement callback (pointer lock / free-flight). */
+  onMouseMove: ((dx: number, dy: number) => void) | null = null;
+  onKeyDown: ((e: KeyboardEvent) => void) | null = null;
+
+  constructor(private readonly el: HTMLElement) {
+    const on = <K extends keyof HTMLElementEventMap>(
+      target: HTMLElement | Window,
+      type: K,
+      fn: (e: HTMLElementEventMap[K]) => void,
+      opts?: AddEventListenerOptions,
+    ) => {
+      target.addEventListener(type, fn as EventListener, opts);
+      this.listeners.push(() => target.removeEventListener(type, fn as EventListener, opts));
+    };
+    on(el, 'pointerdown', this.pointerDown);
+    on(el, 'pointermove', this.pointerMove);
+    on(el, 'pointerup', this.pointerUp);
+    on(el, 'pointercancel', this.pointerUp);
+    on(el, 'wheel', this.wheel, { passive: false });
+    on(el, 'contextmenu', (e) => e.preventDefault());
+    on(window, 'keydown', this.keyDown);
+    on(window, 'keyup', this.keyUp);
+    on(window, 'blur', () => this.keys.clear());
+  }
+
+  dispose(): void {
+    this.listeners.forEach((f) => f());
+  }
+
+  private any(): void {
+    this.onAnyInput?.();
+  }
+
+  private pointerDown = (e: PointerEvent): void => {
+    if (!this.enabled) return;
+    this.any();
+    this.el.setPointerCapture(e.pointerId);
+    this.pointers.set(e.pointerId, {
+      x: e.clientX,
+      y: e.clientY,
+      startX: e.clientX,
+      startY: e.clientY,
+      startTime: performance.now(),
+      button: e.button,
+    });
+    this.moved = false;
+    if (this.pointers.size === 2) {
+      if (this.dragButton) this.handler?.onDragEnd?.(this.dragButton);
+      this.dragButton = null;
+      this.pinchPrev = this.pinchState();
+      this.handler?.onPinchStart?.(this.pinchPrev.cx, this.pinchPrev.cy);
+    } else if (this.pointers.size === 1) {
+      const secondary = e.button === 2 || e.ctrlKey || e.shiftKey;
+      this.dragButton = secondary ? 'secondary' : 'primary';
+      this.handler?.onDragStart?.(this.dragButton, e.clientX, e.clientY);
+    }
+  };
+
+  private pinchState() {
+    const [a, b] = [...this.pointers.values()];
+    return {
+      d: Math.hypot(b.x - a.x, b.y - a.y),
+      a: Math.atan2(b.y - a.y, b.x - a.x),
+      cx: (a.x + b.x) / 2,
+      cy: (a.y + b.y) / 2,
+    };
+  }
+
+  private pointerMove = (e: PointerEvent): void => {
+    if (document.pointerLockElement === this.el) {
+      this.onMouseMove?.(e.movementX, e.movementY);
+      return;
+    }
+    const p = this.pointers.get(e.pointerId);
+    if (!p || !this.enabled) return;
+    const dx = e.clientX - p.x;
+    const dy = e.clientY - p.y;
+    p.x = e.clientX;
+    p.y = e.clientY;
+    if (Math.hypot(p.x - p.startX, p.y - p.startY) > TAP_MAX_MOVE) this.moved = true;
+    if (this.pointers.size >= 2 && this.pinchPrev) {
+      const s = this.pinchState();
+      let rot = s.a - this.pinchPrev.a;
+      if (rot > Math.PI) rot -= 2 * Math.PI;
+      if (rot < -Math.PI) rot += 2 * Math.PI;
+      const scale = this.pinchPrev.d > 0 ? s.d / this.pinchPrev.d : 1;
+      this.handler?.onPinch?.(s.cx, s.cy, scale, rot, s.cx - this.pinchPrev.cx, s.cy - this.pinchPrev.cy);
+      this.pinchPrev = s;
+      this.any();
+    } else if (this.dragButton && (dx !== 0 || dy !== 0)) {
+      this.handler?.onDrag?.(this.dragButton, e.clientX, e.clientY, dx, dy);
+      this.any();
+    }
+  };
+
+  private pointerUp = (e: PointerEvent): void => {
+    const p = this.pointers.get(e.pointerId);
+    if (!p) return;
+    this.pointers.delete(e.pointerId);
+    if (this.el.hasPointerCapture(e.pointerId)) this.el.releasePointerCapture(e.pointerId);
+    if (this.pinchPrev && this.pointers.size < 2) {
+      this.pinchPrev = null;
+      this.handler?.onPinchEnd?.();
+      // Remaining finger does not start a drag until lifted (avoids jumps).
+      this.dragButton = null;
+      this.moved = true;
+      return;
+    }
+    if (this.dragButton) {
+      this.handler?.onDragEnd?.(this.dragButton);
+      this.dragButton = null;
+    }
+    const now = performance.now();
+    if (!this.moved && now - p.startTime < TAP_MAX_TIME && e.type === 'pointerup' && p.button === 0) {
+      if (
+        now - this.lastTap.time < DOUBLE_TAP_TIME &&
+        Math.hypot(e.clientX - this.lastTap.x, e.clientY - this.lastTap.y) < 30
+      ) {
+        this.handler?.onDoubleTap?.(e.clientX, e.clientY);
+        this.lastTap.time = 0;
+      } else {
+        this.handler?.onTap?.(e.clientX, e.clientY);
+        this.lastTap = { time: now, x: e.clientX, y: e.clientY };
+      }
+    }
+  };
+
+  private wheel = (e: WheelEvent): void => {
+    e.preventDefault();
+    if (!this.enabled) return;
+    this.any();
+    // Normalise: pixel deltas (trackpads ≈ 1–10, mouse notches ≈ 100)
+    const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
+    let delta = -e.deltaY * unit;
+    // Pinch-zoom on trackpads arrives as ctrl+wheel with small deltas
+    if (e.ctrlKey) delta *= 4;
+    const amount = Math.max(-1.5, Math.min(1.5, delta * 0.0025));
+    this.handler?.onZoom?.(amount, e.clientX, e.clientY);
+  };
+
+  private keyDown = (e: KeyboardEvent): void => {
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable))
+      return;
+    this.keys.add(e.code);
+    this.onKeyDown?.(e);
+    if (e.code.startsWith('Key') || e.code.startsWith('Arrow') || e.code === 'Space') this.any();
+  };
+
+  private keyUp = (e: KeyboardEvent): void => {
+    this.keys.delete(e.code);
+  };
+}

@@ -1,0 +1,326 @@
+import { Vector3 } from 'three';
+import type { BodyId } from '../data/bodies';
+import type { NamedStar, StarCatalog } from '../data/stars';
+import type { GalaxyRecord } from '../layers/extragalactic/ExtragalacticLayer';
+import type { NotableObject } from '../layers/galaxy/GalaxyLayer';
+import type { Universe } from '../engine/Universe';
+import {
+  SUN_GALACTIC_LY,
+  enuToEcefMatrix,
+  galacticLyToEclipticMeters,
+  geodeticToEcef,
+} from '../engine/frames';
+import { METERS_PER_AU, METERS_PER_LY, METERS_PER_MLY } from '../engine/units';
+
+export type TargetKind = 'body' | 'star' | 'galaxy' | 'object' | 'place';
+
+/** A geodetic Earth view (deep links, places search, tours). */
+export interface EarthPlace {
+  lat: number;
+  lon: number;
+  /** Camera height above the ellipsoid (m). */
+  alt: number;
+  /** Degrees from north (default 0). */
+  heading?: number;
+  /** Degrees, −90 = straight down (default −35). */
+  pitch?: number;
+}
+
+/** Everything the UI and navigation need to know about an object. */
+export interface Target {
+  id: string;
+  kind: TargetKind;
+  name: string;
+  /** Short type line, e.g. "Gas giant", "Spiral galaxy". */
+  type: string;
+  /** Wikipedia article title for the info panel. */
+  wiki?: string;
+  /** Heliocentric J2000-ecliptic position (m), evaluated now. */
+  position(out?: Vector3): Vector3;
+  /** Physical radius (m), 0 for points. */
+  radius: number;
+  /** Comfortable viewing distance from the centre (m). */
+  viewDistance: number;
+  /** Body to anchor to on arrival. */
+  anchorBody: BodyId;
+  /** Unit normal of a disc (galaxies) in ecliptic axes, to choose a nice viewing angle. */
+  discNormal?: Vector3;
+  /** Distance from Earth (m) for the info panel. */
+  distanceFromEarth(): number;
+  /** Size in metres (diameter) for the info panel, if meaningful. */
+  diameter?: number;
+  facts: Record<string, string>;
+  place?: EarthPlace;
+}
+
+const BODY_TYPES: Record<string, string> = {
+  star: 'Star (G2V)',
+  planet: 'Planet',
+  dwarf: 'Dwarf planet',
+  moon: 'Moon',
+};
+
+const GALAXY_TYPE_NAMES: Record<string, string> = {
+  E: 'Elliptical galaxy',
+  S0: 'Lenticular galaxy',
+  dE: 'Dwarf elliptical galaxy',
+  dSph: 'Dwarf spheroidal galaxy',
+  Irr: 'Irregular galaxy',
+  SBm: 'Magellanic barred spiral',
+};
+
+function galaxyTypeName(t: string): string {
+  if (GALAXY_TYPE_NAMES[t]) return GALAXY_TYPE_NAMES[t];
+  if (t.startsWith('SB')) return `Barred spiral galaxy (${t})`;
+  if (t.startsWith('S')) return `Spiral galaxy (${t})`;
+  return 'Galaxy';
+}
+
+const OBJECT_TYPE_NAMES: Record<NotableObject['kind'], string> = {
+  emission: 'Emission nebula',
+  'open-cluster': 'Open star cluster',
+  snr: 'Supernova remnant',
+  planetary: 'Planetary nebula',
+  dark: 'Dark nebula',
+  globular: 'Globular cluster',
+  'black-hole': 'Supermassive black hole',
+};
+
+/** Spectral class letter → description. */
+function spectralName(s: string): string {
+  const c = s.trim().charAt(0).toUpperCase();
+  const map: Record<string, string> = {
+    O: 'Blue O-type star',
+    B: 'Blue-white B-type star',
+    A: 'White A-type star',
+    F: 'Yellow-white F-type star',
+    G: 'Yellow G-type star',
+    K: 'Orange K-type star',
+    M: 'Red M-type star',
+  };
+  return map[c] ?? 'Star';
+}
+
+/** Data sources the registry draws from (filled as catalogues load). */
+export interface TargetSources {
+  universe: Universe;
+  stars: StarCatalog | null;
+  galaxies: GalaxyRecord[];
+  objects: NotableObject[];
+}
+
+/**
+ * Resolves string ids ("body:mars", "star:12", "galaxy:3", "object:0",
+ * "place:48.858,2.294,600,0,-30;Eiffel Tower") to live {@link Target}s.
+ */
+export class TargetRegistry {
+  constructor(private readonly src: TargetSources) {}
+
+  private earthDistance(p: Vector3): number {
+    return p.distanceTo(this.src.universe.get('earth').position);
+  }
+
+  resolve(id: string): Target | null {
+    const [kind, rest] = splitId(id);
+    switch (kind) {
+      case 'body':
+        return this.body(rest as BodyId);
+      case 'star':
+        return this.star(Number(rest));
+      case 'galaxy':
+        return rest === 'milky-way' ? this.galaxy(0) : this.galaxy(Number(rest));
+      case 'object':
+        return this.object(Number(rest));
+      case 'place':
+        return this.place(rest);
+      default:
+        return null;
+    }
+  }
+
+  private body(id: BodyId): Target | null {
+    const u = this.src.universe;
+    const s = u.byId.get(id);
+    if (!s) return null;
+    const def = s.def;
+    return {
+      id: `body:${id}`,
+      kind: 'body',
+      name: def.name,
+      type: id === 'sun' ? BODY_TYPES.star : (BODY_TYPES[def.kind] ?? 'Body'),
+      wiki: def.wiki,
+      position: (out = new Vector3()) => out.copy(u.get(id).position),
+      radius: s.radius,
+      viewDistance: s.radius * (id === 'saturn' ? 5.5 : 3.2),
+      anchorBody: id,
+      distanceFromEarth: () => (id === 'earth' ? 0 : this.earthDistance(u.get(id).position)),
+      diameter: s.radius * 2,
+      facts: {
+        Radius: `${Math.round(def.radiusKm).toLocaleString('en-US')} km`,
+        Mass: `${def.massKg.toExponential(3).replace('e+', ' × 10^')} kg`,
+        ...def.facts,
+      },
+    };
+  }
+
+  private star(i: number): Target | null {
+    const cat = this.src.stars;
+    if (!cat || !(i >= 0 && i < cat.count)) return null;
+    const named: NamedStar | undefined = cat.names.find((n) => n.i === i);
+    const gal = new Vector3(cat.positions[i * 3], cat.positions[i * 3 + 1], cat.positions[i * 3 + 2]).add(
+      SUN_GALACTIC_LY,
+    );
+    const pos = galacticLyToEclipticMeters(gal);
+    const distLy = gal.distanceTo(SUN_GALACTIC_LY);
+    const absMag = cat.absMag[i];
+    // Rough radius from luminosity class is unknown; use ~luminosity-scaled guess for framing.
+    const lum = Math.pow(10, -0.4 * (absMag - 4.83));
+    const radius = 6.957e8 * Math.max(0.1, Math.min(1000, Math.sqrt(lum)));
+    return {
+      id: `star:${i}`,
+      kind: 'star',
+      name: named?.n ?? `HYG star #${i}`,
+      type: named ? spectralName(named.s) : 'Star',
+      wiki: named ? starWiki(named) : undefined,
+      position: (out = new Vector3()) => out.copy(pos),
+      radius,
+      viewDistance: Math.max(radius * 400, 2 * METERS_PER_AU),
+      anchorBody: 'sun',
+      distanceFromEarth: () => distLy * METERS_PER_LY,
+      facts: {
+        ...(named?.d ? { Designation: named.d } : {}),
+        ...(named?.s ? { 'Spectral type': named.s } : {}),
+        'Absolute magnitude': absMag.toFixed(2),
+        ...(named ? { 'Apparent magnitude': named.m.toFixed(2) } : {}),
+        Luminosity: `${lum < 10 ? lum.toFixed(2) : Math.round(lum).toLocaleString('en-US')} × Sun`,
+      },
+    };
+  }
+
+  private galaxy(i: number): Target | null {
+    const g = this.src.galaxies[i];
+    if (!g || !g.position) return null;
+    const galLy = g.position.clone().multiplyScalar(1e6);
+    const pos = galacticLyToEclipticMeters(galLy);
+    const diam = g.diamKly * 1e3 * METERS_PER_LY;
+    const normal = new Vector3(0, 0, 1).applyQuaternion(g.quaternion!);
+    const sunToEcl = galacticLyToEclipticMeters(SUN_GALACTIC_LY.clone().add(normal)).sub(
+      galacticLyToEclipticMeters(SUN_GALACTIC_LY.clone()),
+    );
+    return {
+      id: g.self ? 'galaxy:milky-way' : `galaxy:${i}`,
+      kind: 'galaxy',
+      name: g.name,
+      type: galaxyTypeName(g.type),
+      wiki: g.wiki,
+      position: (out = new Vector3()) => out.copy(pos),
+      radius: diam / 2,
+      viewDistance: diam * 1.25,
+      anchorBody: 'sun',
+      discNormal: sunToEcl.normalize(),
+      distanceFromEarth: () => (g.self ? 26_670 * METERS_PER_LY : g.distMly * METERS_PER_MLY),
+      diameter: diam,
+      facts: {
+        Type: g.type,
+        Group: g.group,
+        Diameter: `${Math.round(g.diamKly).toLocaleString('en-US')} kly`,
+        'Absolute magnitude': g.mv.toFixed(1),
+        ...(g.aliases.length ? { 'Also known as': g.aliases.join(', ') } : {}),
+      },
+    };
+  }
+
+  private object(i: number): Target | null {
+    const o = this.src.objects[i];
+    if (!o || !o.position) return null;
+    const pos = galacticLyToEclipticMeters(o.position);
+    const size = Math.max(o.sizeLy, 0.002) * METERS_PER_LY;
+    return {
+      id: `object:${i}`,
+      kind: 'object',
+      name: o.name,
+      type: OBJECT_TYPE_NAMES[o.kind],
+      wiki: o.wiki,
+      position: (out = new Vector3()) => out.copy(pos),
+      radius: size / 2,
+      viewDistance: o.kind === 'black-hole' ? 0.05 * METERS_PER_LY : size * 1.6,
+      anchorBody: 'sun',
+      distanceFromEarth: () => o.distLy * METERS_PER_LY,
+      diameter: o.kind === 'black-hole' ? undefined : size,
+      facts: {
+        Size: o.kind === 'black-hole' ? '4.3 million solar masses' : `${o.sizeLy} ly across`,
+        ...(o.aliases.length ? { 'Also known as': o.aliases.join(', ') } : {}),
+      },
+    };
+  }
+
+  private place(spec: string): Target | null {
+    const p = parsePlaceSpec(spec);
+    if (!p) return null;
+    const u = this.src.universe;
+    const ecef = geodeticToEcef(p.place.lat, p.place.lon, 0);
+    return {
+      id: `place:${spec}`,
+      kind: 'place',
+      name: p.name ?? `${p.place.lat.toFixed(4)}°, ${p.place.lon.toFixed(4)}°`,
+      type: 'Place on Earth',
+      wiki: p.name,
+      position: (out = new Vector3()) => {
+        const earth = u.get('earth');
+        return out.copy(ecef).applyMatrix3(earth.rotation).add(earth.position);
+      },
+      radius: 0,
+      viewDistance: p.place.alt,
+      anchorBody: 'earth',
+      distanceFromEarth: () => 0,
+      facts: {
+        Latitude: `${p.place.lat.toFixed(4)}°`,
+        Longitude: `${p.place.lon.toFixed(4)}°`,
+      },
+      place: p.place,
+    };
+  }
+
+  /** Index of a named star by display name (case-insensitive). */
+  findStar(name: string): number | null {
+    const n = name.toLowerCase();
+    const s = this.src.stars?.names.find((x) => x.n.toLowerCase() === n);
+    return s ? s.i : null;
+  }
+}
+
+/** "kind:rest" → [kind, rest]. */
+export function splitId(id: string): [string, string] {
+  const i = id.indexOf(':');
+  return i < 0 ? [id, ''] : [id.slice(0, i), id.slice(i + 1)];
+}
+
+/** "lat,lon[,alt[,heading[,pitch]]][;Name]" → place. */
+export function parsePlaceSpec(spec: string): { place: EarthPlace; name?: string } | null {
+  const [coords, name] = spec.split(';');
+  const parts = coords.split(',').map(Number);
+  if (parts.length < 2 || parts.some((x) => !Number.isFinite(x))) return null;
+  const [lat, lon, alt = 1500, heading = 0, pitch = -35] = parts;
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  return { place: { lat, lon, alt, heading, pitch }, name: name ? decodeURIComponent(name) : undefined };
+}
+
+export function placeSpec(p: EarthPlace, name?: string): string {
+  const f = (x: number, d: number) => Number(x.toFixed(d)).toString();
+  const base = `${f(p.lat, 5)},${f(p.lon, 5)},${f(p.alt, 0)},${f(p.heading ?? 0, 0)},${f(p.pitch ?? -35, 0)}`;
+  return name ? `${base};${encodeURIComponent(name)}` : base;
+}
+
+function starWiki(s: NamedStar): string {
+  return s.n.replace(/ /g, '_');
+}
+
+/** ENU basis helper for callers that need a place's local frame. */
+export function placeBasis(p: EarthPlace) {
+  const e = enuToEcefMatrix(p.lat, p.lon).elements;
+  return {
+    east: new Vector3(e[0], e[1], e[2]),
+    north: new Vector3(e[3], e[4], e[5]),
+    up: new Vector3(e[6], e[7], e[8]),
+  };
+}

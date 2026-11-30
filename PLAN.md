@@ -1,0 +1,235 @@
+# Starfall — build plan
+
+A seamless Earth-to-Universe explorer: one Three.js renderer, one continuous camera,
+street level (≈1 m) out to the Local Group (≈10 Mly) with no loading screens.
+
+This file is the living plan. Each phase ends with a commit; the checklist below is
+kept in sync with what is actually in the repo.
+
+---
+
+## 1. Architecture
+
+### 1.1 The precision problem
+
+The scene spans ~10⁰ m to ~10²³ m. float32 (GPU) has ~7 significant digits, float64
+(CPU) ~16. No single coordinate space works, so the engine uses:
+
+1. **Hierarchical reference frames** (CPU, float64), each with a natural unit:
+
+   | Frame id        | Origin          | Axes                                | Unit | Used by layer                |
+   | --------------- | --------------- | ----------------------------------- | ---- | ---------------------------- |
+   | `ecef`          | Earth centre    | Earth-fixed (rotates with Earth)    | m    | Earth (3D tiles + globe)     |
+   | `ecliptic`      | Sun centre      | ecliptic & equinox J2000            | km   | Solar System                 |
+   | `galactic`      | Galactic Centre | IAU galactic (x→GC from Sun, z→NGP) | ly   | Stars, Milky Way, nebulae    |
+   | `extragalactic` | Galactic Centre | IAU galactic                        | Mly  | Local Group, nearby galaxies |
+
+   The Sun sits at `SUN_GALACTIC = (-26 670 ly, 0, +68 ly)` in the galactic frame.
+
+2. **Canonical camera state** is stored relative to an _anchor_ body (Earth-fixed
+   when near Earth, body-centred inertial near another body, heliocentric
+   otherwise), in metres, float64. The anchor is re-chosen automatically
+   (sphere-of-influence rule); a re-anchor preserves the absolute position and
+   orientation exactly, so it is invisible. Anchoring is what keeps a street view
+   still while Earth spins and orbits at 30 km/s.
+
+3. **Layered multi-pass rendering** (`src/engine/LayeredRenderer.ts`): every layer
+   owns a `THREE.Scene` and a `THREE.PerspectiveCamera` that shares the master
+   orientation and FOV but has its own near/far in its own units. Layers render
+   far → near (extragalactic → galactic → solar → earth) into the same HDR buffer,
+   clearing depth between passes. A layer that contributes nothing at the current
+   scale is skipped.
+
+4. **Floating origin / camera-relative rendering** inside each layer: the layer
+   camera always sits at the origin; every object's transform is
+   `(objectPos − cameraPos)` computed in float64 and only then handed to three.js.
+   three.js builds `modelViewMatrix` on the CPU in float64, so tile meshes with ECEF
+   (~6.4e6 m) transforms stay jitter-free at street level.
+   The renderer uses a **logarithmic depth buffer**; custom shaders include the
+   `logdepthbuf` chunks.
+
+5. **Scale-based LOD & fading** (`src/engine/lod.ts`): each body computes its
+   projected radius in pixels; representation cross-fades
+   _full 3D (tiles / textured sphere) → lit sphere → point impostor_ across a pixel
+   band so nothing pops. Layer visibility uses the same smooth ramps.
+
+6. **Earth LOD chain**: Google Photorealistic 3D Tiles below ~1 000 km altitude,
+   cross-faded with a textured globe (Blue Marble day, Black Marble night, clouds,
+   specular ocean mask, atmospheric scattering) above. No Google key → globe plus a
+   free satellite-imagery tile pyramid at all altitudes and a dev notice.
+
+### 1.2 Engine ↔ UI split
+
+- `src/engine/` + `src/layers/` + `src/nav/` are plain TypeScript classes driven by
+  their own `requestAnimationFrame` loop. They never import React.
+- `src/ui/` is React, used only for the HUD overlay.
+- `src/state/store.ts` (Zustand) is the bridge: the engine publishes telemetry at
+  ~10 Hz (altitude, speed, frame, lat/lon, heading, selection); the UI calls engine
+  commands (`flyTo`, `setMode`, `select`, …) through a typed `EngineApi`.
+
+### 1.3 Time
+
+`SimClock` holds a Julian date (TT/UTC via astronomy-engine `AstroTime`) and a rate.
+Default is real time. Planet positions, Earth rotation (GAST), axial tilt and Sun
+direction all derive from it.
+
+### 1.4 Navigation (`src/nav/`)
+
+- **Orbit** (default): zoom-to-cursor along the pointer ray; step size proportional to
+  distance to the nearest surface (exponential approach, so one gesture spans 20+
+  orders of magnitude). Drag grabs and rotates the body under the pointer; right-drag /
+  two-finger twist tilts and turns. Inertia on everything.
+- **Fly-to**: van Wijk & Nuij optimal zoom-and-pan path in log-distance space, duration
+  ∝ log(distance ratio); any input cancels.
+- **Free-flight**: 6-DoF ship. Speed auto-scales with distance to nearest body.
+  Soft collision keeps a minimum altitude over every body.
+- **Tours**: JSON keyframes → sequence of fly-tos with captions and holds.
+
+### 1.5 Data (`scripts/` → `public/data/`)
+
+| Dataset                       | Source                                 | Output                     |
+| ----------------------------- | -------------------------------------- | -------------------------- |
+| Stars (≈120k brightest)       | HYG v4.1 (CC BY-SA 4.0)                | `stars.bin` + `stars.json` |
+| Planets/moons positions       | astronomy-engine (runtime)             | —                          |
+| Planets/moons physical data   | NASA fact sheets (curated)             | `src/data/bodies.ts`       |
+| Local Group + nearby galaxies | McConnachie 2012 / Karachentsev UNGC   | `galaxies.json` (curated)  |
+| Notable deep-sky objects      | curated (Messier/NGC highlights)       | `objects.json`             |
+| Earth textures                | NASA Blue/Black Marble (public domain) | `public/textures/earth/*`  |
+
+`public/data/CREDITS.md` and the in-app Credits panel list every source and license.
+
+---
+
+## 2. Folder structure
+
+```
+api/                 Vercel serverless functions (places.ts)
+public/
+  data/              generated catalogs + CREDITS.md
+  textures/          planet/earth/galaxy textures
+  icons/             PWA icons
+scripts/             Node data pipeline (npm run data)
+src/
+  engine/            frames, math, units, time, camera, LOD, layered renderer
+    math/            float64 Vec3d / Mat3d / Quatd
+  layers/            earth/ solar/ stars/ galaxy/ extragalactic/
+  nav/               orbit, fly-to paths, free-flight, input
+  data/              catalog types, loaders, web worker, body tables
+  state/             zustand store, deep links, bookmarks, settings
+  ui/                React HUD overlay
+  audio/             procedural Web Audio ambience
+  tours/             tour engine + JSON tours
+```
+
+---
+
+## 3. Phase checklist
+
+- [x] **0. Scaffold** — Vite + TS strict + React overlay + Three.js engine skeleton,
+      ESLint/Prettier, Vitest, PLAN.md, `.env.example`, GitHub Actions CI.
+- [x] **1. Engine core** — frames + float64 math with tests, layered multi-pass
+      renderer, floating origin, orbit camera with distance-scaled zoom.
+- [x] **2. Earth** — globe (atmosphere, day/night, city lights, clouds), Google 3D
+      Tiles near the surface with cross-fade + attribution, zoom-to-cursor.
+- [x] **3. Solar System** — Sun + bloom, planets, moons, rings, orbit lines, real
+      positions.
+- [x] **4. Stars** — HYG pipeline, worker binary loader, point sprites, labels.
+- [x] **5. Galaxy & beyond** — Milky Way backdrop + exterior model, Local Group,
+      transitions. Acceptance test: CN Tower → Local Group → back.
+- [x] **6. Navigation** — fly-to, free-flight (desktop + mobile), collision, cancel.
+- [ ] **7. Features** — search, info panels + Wikipedia, bookmarks, deep links.
+- [ ] **8. HUD, audio, tours** — full HUD, ambience, 4 tours, cinematic mode, intro.
+- [ ] **9. Polish & ship** — quality tiers, PWA, reduced motion, credits, README,
+      Vercel config, QA pass.
+
+---
+
+## 4. Blockers, fallbacks & decisions log
+
+- **Restricted network in the build container.** Only the npm registry and
+  `raw.githubusercontent.com` are reachable while building. Consequences:
+  - HYG v4.1 is fetched from the `astronexus/HYG-Database` GitHub mirror.
+  - Earth textures come from NASA-derived public-domain images mirrored in the
+    `vasturiano/three-globe` repo.
+  - Solar System Scope planet textures (CC BY 4.0) are not reachable here;
+    `npm run data` tries to fetch them on a developer machine, and the app falls
+    back to procedural planet shading when they are missing.
+- **TypeScript 6.0** is used rather than 7.x because `typescript-eslint` currently
+  supports `<6.1`.
+- **Phase 1 notes.** three.js `Vector3`/`Matrix3`/`Quaternion` are used as the
+  float64 CPU math types (they store JS doubles; `modelViewMatrix` is composed on
+  the CPU in float64 and only then uploaded as float32). Earth rotation chain is
+  verified against astronomy-engine's `ObserverVector` to < 5 m; geodetic maths
+  against PROJ to < 1 mm.
+- **Zoom model.** Zoom-in moves along the pointer ray toward the surface hit (or
+  toward a body "snapped" near the pointer), so the point under the cursor stays
+  fixed. Zoom-out rises radially from the body the zoom started on and relaxes
+  the view toward it, so one long zoom frames street → Earth → Solar System →
+  Galaxy → Local Group (Powers-of-Ten style) and zooming back in returns.
+- **Phase 2 notes.**
+  - The Earth globe lives in the Solar-System layer (km) and is always drawn;
+    3D tiles live in the Earth layer (m) and are drawn on top with a dithered
+    (screen-door) cross-fade between 3 000 km and 1 200 km altitude, so there is
+    no transparency sorting and no pop. Clouds fade out as tiles take over.
+  - Atmosphere: single-scattering Rayleigh/Mie ray march on a back-faced shell
+    (works from space and from the ground). Tile materials are patched with a
+    matching analytic aerial perspective, night darkening and sunset tint.
+  - Fallback without `VITE_GOOGLE_MAPS_API_KEY`: `GeneratedSurfacePlugin` +
+    `XYZTilesOverlay` drape EOX Sentinel-2 cloudless 2016 (CC BY 4.0) on the
+    WGS84 ellipsoid; override with `VITE_IMAGERY_URL` / `VITE_IMAGERY_LEVELS`.
+    A dev notice is shown. Neither Google nor EOX is reachable from the build
+    container, so the tile path was verified with a locally generated Web
+    Mercator pyramid (gitignored `public/dev-tiles`).
+  - **Google logo:** Google's policy requires the official logo asset. Drop it at
+    `public/attribution/google-logo.svg`; until then a text wordmark is shown.
+- **Phase 3 notes.** Solar System Scope textures are optional (not reachable
+  from the build container); every planet has a procedural fallback surface
+  (banded giants with turbulence and the Great Red Spot, Mars albedo + polar
+  caps, cratered moons, Io's volcanoes, Europa's lineae, Pluto's heart).
+  Saturn's rings use the real radial structure (C/B/A rings, Cassini Division,
+  Encke/Keeler gaps, F ring) with planet shadow on the rings and ring shadow on
+  the planet. Planet orbits are sampled from astronomy-engine (true eccentricity
+  and inclination). The asteroid belt (12k) and Jupiter trojans are procedural
+  Keplerian orbits solved on the GPU with real statistics and Kirkwood gaps.
+  Photometry is verified against known magnitudes (Jupiter, Venus, full Moon).
+- **Phase 4 notes.** `scripts/build-stars.mjs` converts HYG v4.1 (CC BY-SA 4.0)
+  into a 20-byte-per-star binary (galactic ly relative to the Sun, absolute
+  magnitude, B−V colour, flags) sorted brightest-first: 109 401 stars with known
+  parallax, 2.2 MB. A Web Worker fetches and decodes it. Apparent magnitude is
+  computed per star on the GPU from the camera position. Quality tiers draw a
+  prefix of the sorted catalogue. The Sun is star #0 and hands over from the
+  Solar-System layer beyond ~0.015 ly. Labels are an engine-driven DOM overlay
+  (pooled elements, overlap rejection, transform-only writes).
+- **Phase 5 notes.**
+  - No licensed all-sky Milky Way panorama (ESA Gaia / ESO) is reachable from the
+    build container. Instead, the interior backdrop is baked at runtime on the GPU
+    by ray-marching the same galaxy model used for the exterior (stellar emission,
+    dust extinction with reddening, bar/bulge, Reid et al. 2014 arms rescaled to
+    R₀ = 8.18 kpc), in 16-row strips per frame. A real panorama can be dropped in
+    later as `textures/sky/milkyway.jpg` (galactic equirectangular) — TODO.
+  - Exterior: particles sampled along the real arm curves (Web Worker), additive
+    star light + multiplicative dust lanes, flux-conserving sub-pixel points.
+    Cross-fades: backdrop 1.5→9 kly, exterior 2.5→16 kly, HYG stars 8→40 kly,
+    Milky Way impostor 4→8 Mly.
+  - 87 galaxies with real RA/Dec/distance/size/PA/axis ratio → oriented impostors
+    (spiral, barred, elliptical, irregular, spheroidal shaders) → point sprites.
+  - **Acceptance test (killer moment) passed in the headless browser:** one
+    continuous scroll from 80 m beside the CN Tower to 43.8 Mly and back lands at
+    43.6408°, −79.3871° (the zoom-out origin is remembered in Earth-fixed
+    coordinates, so Earth's rotation during the trip is compensated). Frames at
+    every scale rendered with no popping between layers (contact sheet reviewed).
+  - Labels never capture pointer input (they were swallowing wheel events at the
+    screen centre); taps are hit-tested against label boxes instead.
+- **Phase 6 notes.** Fly-to uses the van Wijk & Nuij optimal path with a
+  closed-form, cancellation-free "remaining distance" so a street → Andromeda →
+  street flight stays metre-precise at both ends; the start is attached to the
+  body being left (co-rotating if Earth-fixed) and the end to the target, so
+  moving planets and the spinning Earth are tracked during the flight. Duration
+  ∝ path length S (log-scale), clamped 2.2–14 s; reduced motion ≤ 2 s. Any input
+  cancels. Targets are string ids (`body:`, `star:`, `galaxy:`, `object:`,
+  `place:lat,lon,alt,heading,pitch;Name`) resolved by `TargetRegistry` — shared
+  by search, info panels, deep links and tours. Free-flight speed = throttle ×
+  altitude (0.02–20 altitudes/s, Shift ×10) with soft collision; mobile gets a
+  joystick, thrusters and a throttle slider; desktop uses pointer lock.
+- `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
+  (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).
