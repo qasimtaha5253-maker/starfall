@@ -5,11 +5,14 @@ const SOURCES = {
   'HYG (GitHub)': 'https://raw.githubusercontent.com/astronexus/HYG-Database/main/README.md',
   'Solar System Scope': 'https://www.solarsystemscope.com/textures/download/2k_neptune.jpg',
   'NASA SVS Moon Kit': 'https://svs.gsfc.nasa.gov/vis/a000000/a004700/a004720/lroc_color_poles_1k.jpg',
-  'ESA Gaia sky map': 'https://sci.esa.int/documents/33580/35361/1567215018720-ESA_Gaia_DR2_AllSky_Brightness_Colour_Cartesian_1000x500.png',
+  'ESA Gaia sky map':
+    'https://sci.esa.int/documents/33580/35361/1567215018720-ESA_Gaia_DR2_AllSky_Brightness_Colour_Cartesian_1000x500.png',
   'JPL SBDB': 'https://ssd-api.jpl.nasa.gov/sbdb_query.api?fields=full_name&limit=1',
   'JPL satellite elements': 'https://ssd.jpl.nasa.gov/sats/elem/',
-  'LVDB (GitHub)': 'https://raw.githubusercontent.com/apace7/local_volume_database/main/code/release_version.txt',
-  'VizieR McConnachie 2012': 'https://vizier.cds.unistra.fr/viz-bin/asu-tsv?-source=J/AJ/144/4&-out.max=3&-out.all',
+  'LVDB (GitHub)':
+    'https://raw.githubusercontent.com/apace7/local_volume_database/main/code/release_version.txt',
+  'VizieR McConnachie 2012':
+    'https://vizier.cds.unistra.fr/viz-bin/asu-tsv?-source=J/AJ/144/4&-out.max=3&-out.all',
   'VizieR UNGC': 'https://vizier.cds.unistra.fr/viz-bin/asu-tsv?-source=J/AJ/145/101&-out.max=3&-out.all',
 };
 
