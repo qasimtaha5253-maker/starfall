@@ -41,8 +41,17 @@ const _v = new Vector3();
 export class LabelOverlay {
   readonly root: HTMLDivElement;
   private readonly pool: LabelEl[] = [];
-  onSelect: ((id: string) => void) | null = null;
   visible = true;
+  /** Screen boxes of the labels placed last frame (CSS px), for tap hit-testing. */
+  private readonly hitBoxes: {
+    id: string;
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+    ax: number;
+    ay: number;
+  }[] = [];
   selectedId: string | null = null;
 
   constructor(parent: HTMLElement) {
@@ -65,14 +74,26 @@ export class LabelOverlay {
         lastOpacity: '0',
         lastKind: '',
       };
-      el.addEventListener('pointerup', (e) => {
-        e.stopPropagation();
-        if (entry.id) this.onSelect?.(entry.id);
-      });
-      el.addEventListener('pointerdown', (e) => e.stopPropagation());
       this.root.appendChild(el);
       this.pool.push(entry);
     }
+  }
+
+  /**
+   * Label (or its anchor point) under a screen position, if any. Labels never
+   * capture pointer events themselves so they can't block zoom/drag.
+   */
+  hitTest(x: number, y: number, slopPx = 14): string | null {
+    let best: { id: string; d: number } | null = null;
+    for (const b of this.hitBoxes) {
+      const inBox = x >= b.x0 - 4 && x <= b.x1 + 4 && y >= b.y0 - 4 && y <= b.y1 + 4;
+      const d = Math.hypot(x - b.ax, y - b.ay);
+      if (inBox || d < slopPx) {
+        const score = inBox ? 0 : d;
+        if (!best || score < best.d) best = { id: b.id, d: score };
+      }
+    }
+    return best?.id ?? null;
   }
 
   /**
@@ -92,6 +113,7 @@ export class LabelOverlay {
     const aspect = width / height;
     candidates.sort((a, b) => a.priority - b.priority);
     const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
+    this.hitBoxes.length = 0;
     let used = 0;
     if (this.visible) {
       for (const c of candidates) {
@@ -109,6 +131,7 @@ export class LabelOverlay {
         if (!selected && placed.some((p) => box.x0 < p.x1 && box.x1 > p.x0 && box.y0 < p.y1 && box.y1 > p.y0))
           continue;
         placed.push(box);
+        this.hitBoxes.push({ id: c.id, ...box, ax: x, ay: y });
         const entry = this.pool[used++];
         entry.id = c.id;
         const kind = `label label-${c.kind}${selected ? ' label-selected' : ''}`;

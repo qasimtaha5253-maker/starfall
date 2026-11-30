@@ -11,5 +11,8 @@
 | Photorealistic 3D Tiles | Google Maps Platform — Map Tiles API | Google Maps Platform Terms; attribution shown in-app |
 | Fallback imagery | EOX IT Services GmbH — Sentinel-2 cloudless 2016 (contains modified Copernicus Sentinel data 2016) | CC BY 4.0 |
 | Stars (`data/stars.bin`, `data/stars.json`) | HYG Database v4.1 by David Nash (astronexus) — compiled from Hipparcos, Yale Bright Star and Gliese catalogues | CC BY-SA 4.0 |
+| Galaxies (`data/galaxies.json`) | Local Group members after McConnachie (2012, AJ 144, 4); Local Volume galaxies after Karachentsev, Makarov & Kaisina (2013, AJ 145, 101, Updated Nearby Galaxy Catalog). Values hand-transcribed and rounded. | Catalogue facts (not copyrightable); attribution given |
+| Notable objects (`data/objects.json`) | Curated from SIMBAD/NASA public data (positions, distances, sizes) | Facts; attribution given |
+| Milky Way spiral arms | Logarithmic-spiral fits from Reid et al. (2014, ApJ 783, 130), Table 2 | Published parameters; attribution given |
 | Planet, Moon and Sun positions | astronomy-engine (Don Cross) | MIT |
 | Draco decoder (`draco/`) | Google Draco via three.js | Apache 2.0 |

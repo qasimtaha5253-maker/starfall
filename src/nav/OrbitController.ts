@@ -49,8 +49,12 @@ export class OrbitController implements GestureHandler {
    * (Powers-of-Ten style) and a zoom back in converges on it again.
    */
   private zoomFocus: BodyState | null = null;
+  /** Surface point (body-fixed) under the camera when the zoom-out began. */
+  private zoomOrigin: Vector3 | null = null;
   /** Reduced motion: less inertia. */
   reducedMotion = false;
+  /** Tap callback (selection / fly-to are handled by the engine). */
+  tapHandler: ((x: number, y: number) => void) | null = null;
 
   constructor(private readonly world: NavWorld) {}
 
@@ -134,6 +138,10 @@ export class OrbitController implements GestureHandler {
     this.pinchPivot = null;
   }
 
+  onTap(x: number, y: number): void {
+    this.tapHandler?.(x, y);
+  }
+
   // ----------------------------------------------------------------- update
 
   update(dt: number, keys: ReadonlySet<string>): void {
@@ -194,17 +202,33 @@ export class OrbitController implements GestureHandler {
     if (z > 0) {
       let dir = world.rayFromScreen(x, y);
       let hit = world.pick(cam.position, dir);
+      // Returning from a long zoom-out with the pointer near the centre: aim at
+      // the exact spot we left (it has moved with the body's rotation).
+      const centred =
+        Math.hypot(x - world.width / 2, y - world.height / 2) < Math.min(world.width, world.height) * 0.12;
+      const origin = centred ? this.zoomOriginInAnchor() : null;
+      if (origin) {
+        const toOrigin = origin.sub(cam.position);
+        const dist = toOrigin.length();
+        // Visible when the origin's outward normal faces the camera (near hemisphere).
+        const centreA = cam.bodyInAnchor(world.universe, this.zoomFocus!, new Vector3());
+        const visible = origin.clone().add(cam.position).sub(centreA).dot(toOrigin) < 0;
+        if (visible && dist > 0) {
+          dir = toOrigin.divideScalar(dist);
+          hit = world.pick(cam.position, dir);
+          this.steerToward(dir, z);
+        }
+      } else if (!centred) {
+        this.zoomFocus = null;
+        this.zoomOrigin = null;
+      }
       if (!hit) {
         const snap = world.snapTarget(dir, 28, this.zoomFocus);
         if (snap) {
           // Steer gently toward the snapped body so the view converges on it.
           dir = snap.dir;
           hit = world.pick(cam.position, dir);
-          const fwd = cam.forward(_v2);
-          if (fwd.angleTo(dir) < 0.05) {
-            _q.setFromUnitVectors(fwd, dir);
-            cam.quaternion.premultiply(_q.slerp(new Quaternion(), Math.exp(-z * 2))).normalize();
-          }
+          if (cam.forward(_v2).angleTo(dir) < 0.05) this.steerToward(dir, z);
         }
       }
       if (hit) {
@@ -218,7 +242,14 @@ export class OrbitController implements GestureHandler {
       return;
     }
     // Zoom out: radial rise from the zoom-focus (or dominant) body's centre.
-    if (!this.zoomFocus) this.zoomFocus = focus.body;
+    if (!this.zoomFocus) {
+      this.zoomFocus = focus.body;
+      // Remember the surface point below us (body-fixed) for the way back.
+      const c = cam.bodyInAnchor(world.universe, focus.body, new Vector3());
+      const rot = cam.bodyRotationInAnchor(world.universe, focus.body, new Matrix3()).transpose();
+      const local = cam.position.clone().sub(c).applyMatrix3(rot);
+      this.zoomOrigin = local;
+    }
     focus.body = this.zoomFocus;
     focus.centre = cam.bodyInAnchor(world.universe, focus.body, new Vector3());
     focus.altitude = Math.max(world.altitudeAbove(focus.body), 0);
@@ -237,6 +268,27 @@ export class OrbitController implements GestureHandler {
       const target = _q.clone().multiply(cam.quaternion);
       cam.quaternion.slerp(target, alpha).normalize();
     }
+  }
+
+  /** Current anchor-frame position of the remembered zoom-out origin. */
+  private zoomOriginInAnchor(): Vector3 | null {
+    if (!this.zoomFocus || !this.zoomOrigin) return null;
+    const world = this.world;
+    const c = world.camera.bodyInAnchor(world.universe, this.zoomFocus, new Vector3());
+    const rot = world.camera.bodyRotationInAnchor(world.universe, this.zoomFocus, new Matrix3());
+    return this.zoomOrigin.clone().applyMatrix3(rot).add(c);
+  }
+
+  /** Turns the view toward `dir` by an amount that grows with the zoom step. */
+  private steerToward(dir: Vector3, z: number): void {
+    const cam = this.world.camera;
+    const fwd = cam.forward(_v2);
+    const angle = fwd.angleTo(dir);
+    if (angle < 1e-6) return;
+    _q.setFromUnitVectors(fwd, dir);
+    // Larger corrections are made more slowly so the view never whips around.
+    const t = Math.min(1, (1 - Math.exp(-z * 2.5)) * Math.min(1, 0.25 / angle + 0.3));
+    cam.quaternion.premultiply(new Quaternion().slerp(_q, t)).normalize();
   }
 
   /** Rotates the camera around the nearest body's centre (empty-space drag). */

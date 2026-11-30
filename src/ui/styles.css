@@ -160,8 +160,7 @@ body {
   text-shadow:
     0 0 3px #000,
     0 1px 2px #000;
-  pointer-events: auto;
-  cursor: pointer;
+  pointer-events: none;
   transition: opacity 0.25s ease;
   will-change: transform;
 }
@@ -202,8 +201,20 @@ body {
   font-weight: 600;
 }
 
-@media (hover: hover) {
-  .label:hover {
-    color: var(--hud-cyan);
-  }
+.label-place {
+  color: var(--hud-cyan);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.label-place i {
+  width: 10px;
+  height: 10px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: transparent;
+  margin-left: -12px;
+  opacity: 1;
 }

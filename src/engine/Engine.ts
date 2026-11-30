@@ -3,14 +3,16 @@ import { useStore } from '../state/store';
 import { UniverseCamera } from './camera';
 import type { FrameContext } from './FrameContext';
 import { LayeredRenderer } from './LayeredRenderer';
-import { QUALITY_PRESETS, type QualitySettings } from './quality';
+import { QUALITY_PRESETS, type QualitySettings, type QualityTier } from './quality';
 import { SimClock } from './time';
 import { Universe } from './Universe';
 import { ecefToGeodetic, enuToEcefMatrix, geodeticToEcef } from './frames';
 import { SolarSystemLayer } from '../layers/solar/SolarSystemLayer';
 import { StarsLayer, proceduralStars } from '../layers/stars/StarsLayer';
 import { loadStarCatalog, type StarCatalog } from '../data/stars';
-import { ExtragalacticLayer } from '../layers/extragalactic/ExtragalacticLayer';
+import { ExtragalacticLayer, type GalaxyRecord } from '../layers/extragalactic/ExtragalacticLayer';
+import { GalaxyLayer, type NotableObject } from '../layers/galaxy/GalaxyLayer';
+import type { MilkyWayParticles } from '../layers/galaxy/milkyWayParticles';
 import { EarthLayer } from '../layers/earth/EarthLayer';
 import { InputManager } from '../nav/InputManager';
 import { NavWorld } from '../nav/NavWorld';
@@ -18,13 +20,23 @@ import { OrbitController } from '../nav/OrbitController';
 import type { Layer } from './Layer';
 import type { BodyId } from '../data/bodies';
 import { LabelOverlay, type LabelCandidate, type LabelKind } from '../ui/labels/LabelOverlay';
-import { GAL_TO_ECL, SUN_GALACTIC_LY } from './frames';
+import { GAL_TO_ECL, SUN_GALACTIC_LY, galacticLyToEclipticMeters } from './frames';
 import { apparentMagnitude } from './photometry';
 import { METERS_PER_LY } from './units';
 import { PostFX } from './PostFX';
 import { setMaxAnisotropy } from '../data/assets';
 
 const TELEMETRY_INTERVAL = 0.1; // s
+
+/** Quality tier from `?quality=low|medium|high`, else a simple device heuristic. */
+function initialTier(): QualityTier {
+  const q = new URLSearchParams(location.search).get('quality');
+  if (q === 'low' || q === 'medium' || q === 'high') return q;
+  const mobile = matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 600;
+  const cores = navigator.hardwareConcurrency || 4;
+  if (mobile) return cores >= 8 ? 'medium' : 'low';
+  return cores >= 8 ? 'high' : 'medium';
+}
 
 const FRAME_LABELS = {
   ecef: 'Earth-fixed (ECEF)',
@@ -47,12 +59,13 @@ export class Engine {
   readonly input: InputManager;
   readonly nav: NavWorld;
   readonly orbit: OrbitController;
-  quality: QualitySettings = QUALITY_PRESETS.high;
+  quality: QualitySettings = QUALITY_PRESETS[initialTier()];
 
   readonly earthLayer: EarthLayer;
   readonly solarLayer: SolarSystemLayer;
   readonly starsLayer: StarsLayer;
   readonly extragalacticLayer: ExtragalacticLayer;
+  readonly galaxyLayer: GalaxyLayer;
 
   stars: StarCatalog | null = null;
   readonly labels: LabelOverlay;
@@ -86,6 +99,10 @@ export class Engine {
 
     // Layers, far → near
     this.extragalacticLayer = new ExtragalacticLayer();
+    this.galaxyLayer = new GalaxyLayer(
+      this.renderer,
+      this.quality.tier === 'high' ? 2048 : this.quality.tier === 'medium' ? 1024 : 512,
+    );
     this.starsLayer = new StarsLayer();
     this.solarLayer = new SolarSystemLayer(
       this.universe,
@@ -126,7 +143,11 @@ export class Engine {
       );
 
     this.labels = new LabelOverlay(document.getElementById('labels-root') ?? document.body);
-    this.labels.onSelect = (id) => this.select(id);
+    // Taps select labelled objects (labels themselves never capture input).
+    this.orbit.tapHandler = (x, y) => {
+      const id = this.labels.hitTest(x, y);
+      if (id) this.select(id);
+    };
 
     this.setInitialView();
     void this.loadCatalogs();
@@ -135,11 +156,29 @@ export class Engine {
   }
 
   get layers(): Layer[] {
-    return [this.extragalacticLayer, this.starsLayer, this.solarLayer, this.earthLayer];
+    return [this.extragalacticLayer, this.galaxyLayer, this.starsLayer, this.solarLayer, this.earthLayer];
   }
 
-  /** Loads star data (parsed in a worker) and hands it to the layers. */
+  /** Loads catalogues lazily; big binaries are parsed / generated in workers. */
   private async loadCatalogs(): Promise<void> {
+    const base = import.meta.env.BASE_URL;
+    void fetch(`${base}data/galaxies.json`)
+      .then((r) => r.json() as Promise<GalaxyRecord[]>)
+      .then((g) => this.extragalacticLayer.setGalaxies(g))
+      .catch((e) => console.warn('Galaxy catalogue unavailable', e));
+    void fetch(`${base}data/objects.json`)
+      .then((r) => r.json() as Promise<NotableObject[]>)
+      .then((o) => this.galaxyLayer.setObjects(o))
+      .catch((e) => console.warn('Object catalogue unavailable', e));
+    const counts = { low: [40_000, 12_000], medium: [80_000, 20_000], high: [140_000, 30_000] }[
+      this.quality.tier
+    ];
+    const worker = new Worker(new URL('../data/galaxyWorker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (e: MessageEvent<MilkyWayParticles>) => {
+      this.galaxyLayer.setParticles(e.data);
+      worker.terminate();
+    };
+    worker.postMessage({ stars: counts[0], dust: counts[1], seed: 7 });
     try {
       const stars = await loadStarCatalog();
       this.starsLayer.setData(stars);
@@ -197,6 +236,18 @@ export class Engine {
     this.camera.setAnchor(this.universe, { body: 'sun', rotating: false });
     this.camera.position.copy(body.position).addScaledVector(d, body.radius * radii);
     this.camera.lookDirection(d.clone().negate(), new Vector3(0, 0, 1));
+    this.orbit.stop();
+  }
+
+  /**
+   * Places the camera at a galactocentric galactic position (light-years)
+   * looking at another, anchored to the Sun (used for deep space views).
+   */
+  setGalacticView(posLy: Vector3, targetLy: Vector3, upGal = new Vector3(0, 0, 1)): void {
+    this.camera.setAnchor(this.universe, { body: 'sun', rotating: false });
+    galacticLyToEclipticMeters(posLy, this.camera.position);
+    const dir = targetLy.clone().sub(posLy).applyMatrix3(GAL_TO_ECL);
+    this.camera.lookDirection(dir, upGal.clone().applyMatrix3(GAL_TO_ECL));
     this.orbit.stop();
   }
 
@@ -366,6 +417,59 @@ export class Engine {
         c.alpha = Math.min(1, (limit - mag) / 0.8) * this.starsLayer.fade;
         out.push(c);
       }
+    }
+    // Galaxies (extragalactic frame, Mly)
+    const ex = this.extragalacticLayer;
+    const camMly = this.camera.extragalactic;
+    for (let i = 0; i < ex.galaxies.length; i++) {
+      const g = ex.galaxies[i];
+      const rPx = ex.radiusPx[i];
+      const mag = ex.apparentMag[i];
+      if (g.self) {
+        if (camMly.length() < 0.06) continue; // inside the Milky Way
+      } else if (mag > 8.5 && rPx < 6) continue;
+      if (rPx > this.height * 0.8) continue;
+      const c = this.candidate(n++);
+      c.id = g.self ? 'galaxy:milky-way' : `galaxy:${i}`;
+      c.text = g.name;
+      c.kind = 'galaxy';
+      c.rel.copy(g.position!).sub(camMly).applyMatrix3(GAL_TO_ECL);
+      c.priority = Math.min(mag, 12 - Math.log2(rPx + 1) * 2) - 3;
+      c.alpha = Math.min(1, Math.max(0.35, 1 - (mag - 6) / 4));
+      c.offsetPx = Math.min(rPx, 40);
+      out.push(c);
+    }
+    // Notable objects (galactic frame, ly)
+    const gl = this.galaxyLayer;
+    const camGal = this.camera.galactic;
+    if (skyBrightness < 0.4) {
+      for (let i = 0; i < gl.objects.length; i++) {
+        const o = gl.objects[i];
+        const rel = o.position!.clone().sub(camGal);
+        const d = rel.length();
+        const ang = (Math.max(o.sizeLy, 1) / d) * ppr;
+        if (d > 60_000 || (ang < 4 && d > 3_000)) continue;
+        const c = this.candidate(n++);
+        c.id = `object:${i}`;
+        c.text = o.name;
+        c.kind = o.kind === 'open-cluster' || o.kind === 'globular' ? 'cluster' : 'nebula';
+        c.rel.copy(rel.applyMatrix3(GAL_TO_ECL));
+        c.priority = 4 - Math.log2(ang + 1);
+        c.alpha = 0.85;
+        c.offsetPx = Math.min(ang / 2, 30);
+        out.push(c);
+      }
+    }
+    // "You are here" once the Solar System is a speck in the galaxy
+    if (gl.distanceFromSun > 2_500) {
+      const c = this.candidate(n);
+      c.id = 'body:sun';
+      c.text = 'You are here · Sun';
+      c.kind = 'place';
+      c.rel.copy(SUN_GALACTIC_LY).sub(camGal).applyMatrix3(GAL_TO_ECL);
+      c.priority = -200;
+      c.alpha = Math.min(1, gl.distanceFromSun / 10_000 + 0.3) * (1 - ex.milkyWayImpostor * 0.8);
+      out.push(c);
     }
     this.labels.update(out, this.camera.quatEcl, this.width, this.height, this.camera.fovY);
   }

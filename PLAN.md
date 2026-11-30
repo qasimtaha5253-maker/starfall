@@ -134,7 +134,7 @@ src/
 - [x] **3. Solar System** — Sun + bloom, planets, moons, rings, orbit lines, real
       positions.
 - [x] **4. Stars** — HYG pipeline, worker binary loader, point sprites, labels.
-- [ ] **5. Galaxy & beyond** — Milky Way backdrop + exterior model, Local Group,
+- [x] **5. Galaxy & beyond** — Milky Way backdrop + exterior model, Local Group,
       transitions. Acceptance test: CN Tower → Local Group → back.
 - [ ] **6. Navigation** — fly-to, free-flight (desktop + mobile), collision, cancel.
 - [ ] **7. Features** — search, info panels + Wikipedia, bookmarks, deep links.
@@ -200,5 +200,25 @@ src/
   prefix of the sorted catalogue. The Sun is star #0 and hands over from the
   Solar-System layer beyond ~0.015 ly. Labels are an engine-driven DOM overlay
   (pooled elements, overlap rejection, transform-only writes).
+- **Phase 5 notes.**
+  - No licensed all-sky Milky Way panorama (ESA Gaia / ESO) is reachable from the
+    build container. Instead, the interior backdrop is baked at runtime on the GPU
+    by ray-marching the same galaxy model used for the exterior (stellar emission,
+    dust extinction with reddening, bar/bulge, Reid et al. 2014 arms rescaled to
+    R₀ = 8.18 kpc), in 16-row strips per frame. A real panorama can be dropped in
+    later as `textures/sky/milkyway.jpg` (galactic equirectangular) — TODO.
+  - Exterior: particles sampled along the real arm curves (Web Worker), additive
+    star light + multiplicative dust lanes, flux-conserving sub-pixel points.
+    Cross-fades: backdrop 1.5→9 kly, exterior 2.5→16 kly, HYG stars 8→40 kly,
+    Milky Way impostor 4→8 Mly.
+  - 87 galaxies with real RA/Dec/distance/size/PA/axis ratio → oriented impostors
+    (spiral, barred, elliptical, irregular, spheroidal shaders) → point sprites.
+  - **Acceptance test (killer moment) passed in the headless browser:** one
+    continuous scroll from 80 m beside the CN Tower to 43.8 Mly and back lands at
+    43.6408°, −79.3871° (the zoom-out origin is remembered in Earth-fixed
+    coordinates, so Earth's rotation during the trip is compensated). Frames at
+    every scale rendered with no popping between layers (contact sheet reviewed).
+  - Labels never capture pointer input (they were swallowing wheel events at the
+    screen centre); taps are hit-tested against label boxes instead.
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).
