@@ -1,18 +1,20 @@
 import { Color, Group, Mesh, type ShaderMaterial, Vector3 } from 'three';
 import type { BodyId } from '../../data/bodies';
+import { loadOptionalTexture, loadTexture } from '../../data/assets';
 import type { FrameContext } from '../../engine/FrameContext';
 import { Layer } from '../../engine/Layer';
-import type { BodyState } from '../../engine/Universe';
-import { bodyLodWeights, projectedRadiusPx } from '../../engine/lod';
+import type { BodyState, Universe } from '../../engine/Universe';
+import { bodyLodWeights, logFadeIn, logFadeOut, projectedRadiusPx } from '../../engine/lod';
 import { pointSpriteForMagnitude, reflectedMagnitude, SUN_APPARENT_MAG_1AU } from '../../engine/photometry';
 import { METERS_PER_AU, METERS_PER_KM, METERS_PER_LY } from '../../engine/units';
 import { createEllipsoidGeometry } from '../shared/ellipsoid';
 import { PointSprites } from '../shared/PointSprites';
+import { AsteroidBelt } from './AsteroidBelt';
 import { createBodyMaterial } from './bodyMaterial';
 import { EarthGlobe } from './EarthGlobe';
-import { loadTexture } from '../../data/assets';
-
-const GAS_GIANT_BANDS: Partial<Record<BodyId, number>> = { jupiter: 14, saturn: 10, uranus: 4, neptune: 6 };
+import { OrbitLines } from './OrbitLines';
+import { SaturnRings } from './SaturnRings';
+import { SunCorona } from './SunCorona';
 
 /** Per-body render state. */
 export interface BodyRenderable {
@@ -27,9 +29,24 @@ export interface BodyRenderable {
   meshWeight: number;
 }
 
+/** Optional real textures (Solar System Scope, CC BY 4.0) if `npm run data` could fetch them. */
+const PLANET_TEXTURES: Partial<Record<BodyId, string>> = {
+  mercury: 'planets/mercury.jpg',
+  venus: 'planets/venus.jpg',
+  mars: 'planets/mars.jpg',
+  jupiter: 'planets/jupiter.jpg',
+  saturn: 'planets/saturn.jpg',
+  uranus: 'planets/uranus.jpg',
+  neptune: 'planets/neptune.jpg',
+};
+
+const J2000_MS = Date.UTC(2000, 0, 1, 12, 0, 0);
+
 const _rel = new Vector3();
 const _sunRel = new Vector3();
 const _color = new Color();
+const _sunDir = new Vector3();
+const _tmp = new Vector3();
 
 /**
  * Solar-System layer: heliocentric ecliptic J2000 frame, kilometres.
@@ -42,24 +59,28 @@ export class SolarSystemLayer extends Layer {
   readonly bodies: BodyRenderable[] = [];
   readonly byId = new Map<BodyId, BodyRenderable>();
   private readonly impostors: PointSprites;
-  /** Optional hook so specialised layers (Earth globe) can replace a body's visuals. */
-  readonly customBodies = new Set<BodyId>();
   readonly earthGlobe: EarthGlobe;
-  private readonly sunDirTmp = new Vector3();
+  readonly rings: SaturnRings;
+  readonly corona: SunCorona;
+  readonly orbits: OrbitLines;
+  readonly belt: AsteroidBelt;
+  /** User toggle for orbit lines. */
+  showOrbits = true;
 
-  constructor(ctxBodies: readonly BodyState[], segments = 128, atmosphereSteps = 12) {
+  constructor(universe: Universe, segments = 128, atmosphereSteps = 12, asteroidCount = 12_000) {
     super();
-    this.impostors = new PointSprites(ctxBodies.length);
-    this.scene.add(this.impostors.points);
-    for (const state of ctxBodies) {
+    const states = universe.bodies;
+    this.impostors = new PointSprites(states.length);
+    for (const state of states) {
       const def = state.def;
       const segs = def.kind === 'moon' && def.radiusKm < 300 ? 48 : segments;
       const geometry = createEllipsoidGeometry(def.radiusKm, def.polarRadiusKm, segs, Math.round(segs / 2));
       const material = createBodyMaterial({
+        id: def.id,
         color: def.color,
-        emissive: def.id === 'sun' ? 30 : 0,
-        bands: GAS_GIANT_BANDS[def.id] ?? 0,
+        emissive: def.id === 'sun' ? 9 : 0,
         seed: def.radiusKm % 17,
+        ringShadow: def.id === 'saturn',
       });
       const mesh = new Mesh(geometry, material);
       mesh.frustumCulled = false;
@@ -80,11 +101,30 @@ export class SolarSystemLayer extends Layer {
       this.bodies.push(r);
       this.byId.set(def.id, r);
     }
-    // Specialised Earth
+
+    // Earth: specialised globe with atmosphere
     this.earthGlobe = new EarthGlobe(segments * 1.5, atmosphereSteps);
     this.byId.get('earth')!.group.add(this.earthGlobe.group);
-    this.customBodies.add('earth');
-    // Moon texture
+    this.byId.get('earth')!.mesh.visible = false;
+
+    // Saturn's rings, Sun corona
+    const saturn = this.byId.get('saturn')!;
+    this.rings = new SaturnRings(saturn.state.def.radiusKm, saturn.state.def.polarRadiusKm);
+    saturn.group.add(this.rings.mesh);
+    this.corona = new SunCorona();
+    this.byId.get('sun')!.group.add(this.corona.mesh);
+
+    // Orbits and asteroid belt (Sun-centred)
+    this.orbits = new OrbitLines(universe, universe.time!);
+    this.scene.add(this.orbits.group);
+    this.belt = new AsteroidBelt(asteroidCount);
+    this.scene.add(this.belt.points);
+
+    this.scene.add(this.impostors.points);
+    void this.loadTextures();
+  }
+
+  private async loadTextures(): Promise<void> {
     const moon = this.byId.get('moon')!;
     loadTexture('moon/moon.jpg')
       .then((t) => {
@@ -92,6 +132,18 @@ export class SolarSystemLayer extends Layer {
         moon.material.uniforms.uHasMap.value = 1;
       })
       .catch(() => undefined);
+    for (const [id, path] of Object.entries(PLANET_TEXTURES) as [BodyId, string][]) {
+      const tex = await loadOptionalTexture(path);
+      if (!tex) continue;
+      const b = this.byId.get(id)!;
+      b.material.uniforms.uMap.value = tex;
+      b.material.uniforms.uHasMap.value = 1;
+    }
+    const ringTex = await loadOptionalTexture('planets/saturn-ring.png');
+    if (ringTex) {
+      this.rings.material.uniforms.uMap.value = ringTex;
+      this.rings.material.uniforms.uHasMap.value = 1;
+    }
   }
 
   update(ctx: FrameContext): void {
@@ -119,29 +171,44 @@ export class SolarSystemLayer extends Layer {
       const w = bodyLodWeights(b.radiusPx);
       b.meshWeight = w.mesh;
 
-      // Mesh
       b.group.position.copy(b.relKm);
       b.group.quaternion.copy(s.quaternion);
-      const custom = this.customBodies.has(s.id);
-      b.mesh.visible = !custom && w.mesh > 0.001;
+      b.group.visible = w.mesh > 0.001 || s.id === 'sun' || s.id === 'saturn';
+      _sunDir.copy(s.position).negate().normalize(); // body → Sun (ecliptic)
+
       if (s.id === 'earth') {
-        this.earthGlobe.group.visible = w.mesh > 0.001;
-        if (this.earthGlobe.group.visible) {
-          this.sunDirTmp.copy(s.position).negate().normalize();
+        if (b.group.visible)
           this.earthGlobe.update(
-            _rel.clone().multiplyScalar(1 / METERS_PER_KM),
-            this.sunDirTmp,
+            _tmp.copy(_rel).multiplyScalar(1 / METERS_PER_KM),
+            _sunDir,
             s.inverseRotation,
             w.mesh,
           );
+      } else {
+        b.mesh.visible = w.mesh > 0.001;
+        if (b.mesh.visible) {
+          const u = b.material.uniforms;
+          u.uSunPos.value.copy(_sunRel).multiplyScalar(-1 / METERS_PER_KM);
+          u.uSunDirBody.value.copy(_sunDir).applyMatrix3(s.inverseRotation);
+          u.uOpacity.value = w.mesh;
+          b.material.transparent = w.mesh < 0.999;
         }
       }
-      if (b.mesh.visible) {
-        const u = b.material.uniforms;
-        u.uSunPos.value.copy(_sunRel).multiplyScalar(-1 / METERS_PER_KM);
-        u.uOpacity.value = w.mesh;
-        b.material.transparent = w.mesh < 0.999;
-        b.material.depthWrite = true;
+
+      if (s.id === 'saturn') {
+        this.rings.update(
+          _tmp.copy(_sunDir).applyMatrix3(s.inverseRotation),
+          _rel
+            .clone()
+            .multiplyScalar(1 / METERS_PER_KM)
+            .applyMatrix3(s.inverseRotation),
+          // Rings resolve before the planet does (they are ~2.3× wider).
+          bodyLodWeights(b.radiusPx * 2.3).mesh,
+        );
+      }
+      if (s.id === 'sun') {
+        // Corona visible when the Sun is resolved.
+        this.corona.update(s.def.radiusKm, logFadeIn(b.radiusPx, 1.5, 6) * 0.55);
       }
 
       // Impostor
@@ -150,21 +217,15 @@ export class SolarSystemLayer extends Layer {
         mag = SUN_APPARENT_MAG_1AU + 5 * Math.log10(Math.max(d, 1) / METERS_PER_AU);
       } else {
         const bodyToSun = s.position.length();
-        // phase angle between (body→sun) and (body→camera)
-        const toCamX = _rel.x / d;
-        const toCamY = _rel.y / d;
-        const toCamZ = _rel.z / d;
-        const toSunX = -s.position.x / bodyToSun;
-        const toSunY = -s.position.y / bodyToSun;
-        const toSunZ = -s.position.z / bodyToSun;
-        const phase = Math.acos(
-          Math.min(1, Math.max(-1, toCamX * toSunX + toCamY * toSunY + toCamZ * toSunZ)),
-        );
+        const toCam = _tmp.copy(_rel).divideScalar(d);
+        const phase = Math.acos(Math.min(1, Math.max(-1, -toCam.dot(s.position) / bodyToSun)));
         mag = reflectedMagnitude(s.radius, s.def.albedo, bodyToSun, d, phase);
       }
       const sprite = pointSpriteForMagnitude(mag, 6.5, 2.2);
       _color.set(s.def.color).convertSRGBToLinear();
       const intensity = sprite.intensity * (s.id === 'sun' ? 4 : 1);
+      // Daylight sky hides faint dots (but not the Sun or the Moon).
+      const sky = s.id === 'sun' || s.id === 'moon' ? 1 : 1 - 0.95 * ctx.skyBrightness;
       this.impostors.set(
         i,
         b.relKm.x,
@@ -174,10 +235,28 @@ export class SolarSystemLayer extends Layer {
         _color.g * intensity,
         _color.b * intensity,
         Math.max(sprite.size, Math.min(b.radiusPx * 2.5, 40)),
-        sprite.alpha * w.point,
+        sprite.alpha * w.point * sky,
       );
     }
     this.impostors.commit(ctx.pixelRatio);
+
+    // Orbits: visible from interplanetary distances; hidden near the ground.
+    const earth = this.byId.get('earth')!;
+    const orbitVis = this.showOrbits && earth.distance - earth.state.radius > 3e6;
+    this.orbits.update(
+      (id) => this.byId.get(id)!.relKm,
+      (id) => this.byId.get(id)!.radiusPx,
+      (id) => this.byId.get(id)!.distance,
+      orbitVis,
+    );
+    const orbitFar = logFadeOut(sunDist, 3e14, 3e15) * logFadeIn(earth.distance, 3e6, 3e7);
+    for (const o of this.orbits.lines) o.material.uniforms.uOpacity.value *= orbitFar;
+
+    // Asteroid belt: an overview feature, visible from beyond ~0.03 AU of Earth.
+    const beltOpacity =
+      logFadeIn(earth.distance, 5e9, 1e11) * logFadeOut(sunDist, 2e13, 2e14) * (1 - ctx.skyBrightness);
+    this.belt.points.position.copy(_sunRel).multiplyScalar(-1 / METERS_PER_KM);
+    this.belt.update((ctx.time.date.getTime() - J2000_MS) / 86_400_000, beltOpacity * 0.3, ctx.pixelRatio);
 
     const near = Math.max(1e-7, (nearestSurface / METERS_PER_KM) * 0.25);
     const far = Math.max(1e10, (farthest / METERS_PER_KM) * 4);
@@ -186,7 +265,11 @@ export class SolarSystemLayer extends Layer {
 
   override dispose(): void {
     super.dispose();
-    this.earthGlobe.dispose();
     this.impostors.dispose();
+    this.earthGlobe.dispose();
+    this.rings.dispose();
+    this.corona.dispose();
+    this.orbits.dispose();
+    this.belt.dispose();
   }
 }

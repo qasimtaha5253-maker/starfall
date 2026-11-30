@@ -15,6 +15,7 @@ import { InputManager } from '../nav/InputManager';
 import { NavWorld } from '../nav/NavWorld';
 import { OrbitController } from '../nav/OrbitController';
 import type { Layer } from './Layer';
+import type { BodyId } from '../data/bodies';
 import { PostFX } from './PostFX';
 import { setMaxAnisotropy } from '../data/assets';
 
@@ -78,9 +79,10 @@ export class Engine {
     this.extragalacticLayer = new ExtragalacticLayer();
     this.starsLayer = new StarsLayer();
     this.solarLayer = new SolarSystemLayer(
-      this.universe.bodies,
+      this.universe,
       this.quality.sphereSegments,
       this.quality.atmosphereSteps,
+      this.quality.tier === 'low' ? 4_000 : 12_000,
     );
     this.earthLayer = new EarthLayer(this.renderer, {
       googleKey: import.meta.env.VITE_GOOGLE_MAPS_API_KEY,
@@ -151,6 +153,25 @@ export class Engine {
     const fwd = horiz.clone().multiplyScalar(Math.cos(p)).addScaledVector(up, Math.sin(p));
     // Camera up: the horizontal heading direction when looking straight down, else local up.
     this.camera.lookDirection(fwd, Math.abs(pitch) > 89.9 ? horiz : up);
+    this.orbit.stop();
+  }
+
+  /**
+   * Instantly places the camera `radii` body radii from a body's centre along
+   * `dir` (ecliptic axes, default: from the sunlit side), looking at it.
+   */
+  jumpToBody(id: BodyId, radii: number, dir?: Vector3): void {
+    const body = this.universe.get(id);
+    const d = (dir ?? this.universe.get('sun').position.clone().sub(body.position))
+      .clone()
+      .normalize()
+      .applyAxisAngle(new Vector3(0, 0, 1), 0.5)
+      .add(new Vector3(0, 0, 0.25))
+      .normalize();
+    if (id === 'sun') d.set(0.3, -1, 0.2).normalize();
+    this.camera.setAnchor(this.universe, { body: 'sun', rotating: false });
+    this.camera.position.copy(body.position).addScaledVector(d, body.radius * radii);
+    this.camera.lookDirection(d.clone().negate(), new Vector3(0, 0, 1));
     this.orbit.stop();
   }
 

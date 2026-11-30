@@ -131,7 +131,7 @@ src/
       renderer, floating origin, orbit camera with distance-scaled zoom.
 - [x] **2. Earth** — globe (atmosphere, day/night, city lights, clouds), Google 3D
       Tiles near the surface with cross-fade + attribution, zoom-to-cursor.
-- [ ] **3. Solar System** — Sun + bloom, planets, moons, rings, orbit lines, real
+- [x] **3. Solar System** — Sun + bloom, planets, moons, rings, orbit lines, real
       positions.
 - [ ] **4. Stars** — HYG pipeline, worker binary loader, point sprites, labels.
 - [ ] **5. Galaxy & beyond** — Milky Way backdrop + exterior model, Local Group,
@@ -182,5 +182,15 @@ src/
     Mercator pyramid (gitignored `public/dev-tiles`).
   - **Google logo:** Google's policy requires the official logo asset. Drop it at
     `public/attribution/google-logo.svg`; until then a text wordmark is shown.
+- **Phase 3 notes.** Solar System Scope textures are optional (not reachable
+  from the build container); every planet has a procedural fallback surface
+  (banded giants with turbulence and the Great Red Spot, Mars albedo + polar
+  caps, cratered moons, Io's volcanoes, Europa's lineae, Pluto's heart).
+  Saturn's rings use the real radial structure (C/B/A rings, Cassini Division,
+  Encke/Keeler gaps, F ring) with planet shadow on the rings and ring shadow on
+  the planet. Planet orbits are sampled from astronomy-engine (true eccentricity
+  and inclination). The asteroid belt (12k) and Jupiter trojans are procedural
+  Keplerian orbits solved on the GPU with real statistics and Kirkwood gaps.
+  Photometry is verified against known magnitudes (Jupiter, Venus, full Moon).
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).
