@@ -31,6 +31,7 @@ export interface BodyRenderable {
 
 /** Optional real textures (Solar System Scope, CC BY 4.0) if `npm run data` could fetch them. */
 const PLANET_TEXTURES: Partial<Record<BodyId, string>> = {
+  sun: 'planets/sun.jpg',
   mercury: 'planets/mercury.jpg',
   venus: 'planets/venus.jpg',
   mars: 'planets/mars.jpg',

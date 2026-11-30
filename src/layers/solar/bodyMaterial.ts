@@ -202,6 +202,7 @@ export function createBodyMaterial(opts: BodyMaterialOptions): ShaderMaterial {
           float limb = 0.35 + 0.65 * pow(mu, 0.6);
           float gran = 0.85 + 0.3 * fbm(ln * 80.0 + uSeed);
           vec3 sunCol = vec3(1.0, 0.93, 0.82) * mix(vec3(1.0, 0.75, 0.5), vec3(1.0), mu);
+          if (uHasMap > 0.5) { sunCol *= texture2D(uMap, vUv).rgb * 1.7; gran = 1.0; }
           gl_FragColor = vec4(sunCol * uEmissive * limb * gran, uOpacity);
           return;
         #endif

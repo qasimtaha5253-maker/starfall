@@ -1,18 +1,46 @@
 # Starfall data & asset credits
 
-| Asset | Source | License |
+Data files are downloaded by `npm run data` (`scripts/build-data.mjs`) during the
+Vercel build. They are cached and never committed. When a source is unreachable,
+the build keeps going: a fallback source or a placeholder is used, and a warning
+is printed in the build log and in the browser console.
+
+## Imagery and textures
+
+| Asset | Source | License / terms |
 | --- | --- | --- |
-| Earth day texture (`textures/earth/day.jpg`) | NASA Visible Earth — Blue Marble Next Generation (via the `vasturiano/three-globe` mirror) | Public domain (NASA) |
+| Earth day texture (`textures/earth/day.jpg`) | NASA Visible Earth — Blue Marble Next Generation (via the `vasturiano/three-globe` GitHub mirror) | Public domain (NASA) |
 | Earth night lights (`textures/earth/night.jpg`) | NASA Earth Observatory — Black Marble / Earth at Night (via `vasturiano/three-globe`) | Public domain (NASA) |
 | Earth clouds (`textures/earth/clouds.jpg`) | NASA Visible Earth — Blue Marble clouds (via `turban/webgl-earth`) | Public domain (NASA) |
 | Ocean specular mask (`textures/earth/water.jpg`) | Derived from NASA Blue Marble (via `turban/webgl-earth`) | Public domain (NASA) |
-| Moon colour map (`textures/moon/moon.jpg`) | three.js examples (`examples/textures/planets/moon_1024.jpg`) | MIT (three.js authors) |
-| Planet textures (`textures/planets/*`, optional) | Solar System Scope — solarsystemscope.com/textures | CC BY 4.0 |
+| Moon colour map (`textures/moon/moon.jpg`) | NASA's Scientific Visualization Studio — CGI Moon Kit (Ernie Wright), LRO LROC WAC colour mosaic with polar fill (`lroc_color_poles_4k.tif`). Data: NASA / GSFC / Arizona State University. | Public domain (NASA); credit "NASA's Scientific Visualization Studio" |
+| Sun, Mercury, Venus (atmosphere), Mars, Jupiter, Saturn, Saturn's rings, Uranus, Neptune (`textures/planets/*`) | Solar System Scope — <https://www.solarsystemscope.com/textures/> (based on NASA mission data) | CC BY 4.0 — © Solar System Scope (INOVE) |
+| Milky Way all-sky backdrop (`textures/sky/milkyway.jpg`) | ESA Gaia DR2 all-sky map, "Gaia's sky in colour", equirectangular galactic projection. **ESA/Gaia/DPAC.** Acknowledgement: A. Moitinho / A. F. Silva / M. Barros / C. Barata, University of Lisbon, Portugal; H. Savietto, Fork Research, Portugal. | CC BY-SA 3.0 IGO |
 | Photorealistic 3D Tiles | Google Maps Platform — Map Tiles API | Google Maps Platform Terms; attribution shown in-app |
-| Fallback imagery | EOX IT Services GmbH — Sentinel-2 cloudless 2016 (contains modified Copernicus Sentinel data 2016) | CC BY 4.0 |
-| Stars (`data/stars.bin`, `data/stars.json`) | HYG Database v4.1 by David Nash (astronexus) — compiled from Hipparcos, Yale Bright Star and Gliese catalogues | CC BY-SA 4.0 |
-| Galaxies (`data/galaxies.json`) | Local Group members after McConnachie (2012, AJ 144, 4); Local Volume galaxies after Karachentsev, Makarov & Kaisina (2013, AJ 145, 101, Updated Nearby Galaxy Catalog). Values hand-transcribed and rounded. | Catalogue facts (not copyrightable); attribution given |
-| Notable objects (`data/objects.json`) | Curated from SIMBAD/NASA public data (positions, distances, sizes) | Facts; attribution given |
-| Milky Way spiral arms | Logarithmic-spiral fits from Reid et al. (2014, ApJ 783, 130), Table 2 | Published parameters; attribution given |
+| Fallback imagery (no Google key) | EOX IT Services GmbH — Sentinel-2 cloudless 2016 (contains modified Copernicus Sentinel data 2016) | CC BY 4.0 |
+
+Textures are resized and re-encoded (JPEG/PNG) at build time. The Gaia map is
+flattened onto black and resized to 4096 × 2048. Derivatives of the Gaia map are
+shared under the same CC BY-SA 3.0 IGO licence.
+
+## Catalogues
+
+| Data | Source | License / terms |
+| --- | --- | --- |
+| Stars (`data/stars.bin`, `data/stars.json`) | HYG Database v4.1 by David Nash (astronexus/HYG-Database on GitHub), compiled from the Hipparcos, Yale Bright Star and Gliese catalogues | CC BY-SA 4.0 |
+| Galaxies (`data/galaxies.json`) — primary | CDS VizieR: McConnachie (2012, AJ 144, 4), catalogue J/AJ/144/4; Karachentsev, Makarov & Kaisina (2013, AJ 145, 101), Updated Nearby Galaxy Catalog, J/AJ/145/101. "This research has made use of the VizieR catalogue access tool, CDS, Strasbourg, France." | Catalogue data; attribution given |
+| Galaxies — fallback when VizieR is unreachable | Local Volume Database (A. B. Pace 2025, apace7/local_volume_database on GitHub), `comb_all.csv` release asset; it compiles McConnachie 2012, Karachentsev et al. and later literature | CC0 1.0 |
+| Galaxy morphology, sizes, orientations, common names | OpenNGC by Mattia Verga (mattiaverga/OpenNGC on GitHub) | CC BY-SA 4.0 |
+| Last-resort galaxy placeholder | Values transcribed from the catalogues above (`scripts/placeholders/galaxies.mjs`); only used if every source fails | Facts; attribution given |
+| Notable objects (`data/objects.json`) | Curated list (`scripts/data-notable-objects.mjs`); positions and sizes refined from OpenNGC where available | Facts / CC BY-SA 4.0 (OpenNGC) |
+| Asteroids, trans-Neptunian objects and Trojans (`data/asteroids.bin`) | JPL Small-Body Database query API (<https://ssd-api.jpl.nasa.gov/sbdb_query.api>): the 40 000 brightest numbered and unnumbered asteroids by absolute magnitude H (osculating elements). Courtesy NASA/JPL-Caltech. | Public (U.S. Government work, NASA/JPL) |
+| Moon orbits (`data/moons.json`) | JPL Solar System Dynamics — Planetary Satellite Mean Elements (<https://ssd.jpl.nasa.gov/sats/elem/>). Courtesy NASA/JPL-Caltech. | Public (U.S. Government work, NASA/JPL) |
+| Milky Way spiral arms (exterior model) | Logarithmic-spiral fits from Reid et al. (2014, ApJ 783, 130), Table 2 | Published parameters; attribution given |
 | Planet, Moon and Sun positions | astronomy-engine (Don Cross) | MIT |
-| Draco decoder (`draco/`) | Google Draco via three.js | Apache 2.0 |
+
+## Software
+
+| Component | License |
+| --- | --- |
+| Draco decoder (`draco/`) — Google Draco via three.js | Apache 2.0 |
+| three.js, 3d-tiles-renderer, postprocessing, astronomy-engine, React, Zustand, Fuse.js | MIT |

@@ -1,62 +1,124 @@
-// Downloads and post-processes textures into public/textures.
-// Every source below is public domain (NASA) or permissively licensed; see
-// public/data/CREDITS.md. Optional sources are skipped if unreachable.
+// Downloads and post-processes textures into public/textures (run at build time
+// on Vercel; outputs are not committed). Missing sources fall back to the app's
+// placeholders with a warning. Licences: see public/data/CREDITS.md.
 import sharp from 'sharp';
-import { download, exists, log, PUBLIC, ensureDir } from './lib/util.mjs';
 import { join, dirname } from 'node:path';
+import { tryDownload, exists, log, PUBLIC, ensureDir } from './lib/util.mjs';
 
 const GH = 'https://raw.githubusercontent.com';
+const SSS = 'https://www.solarsystemscope.com/textures/download';
+const SVS_MOON = 'https://svs.gsfc.nasa.gov/vis/a000000/a004700/a004720';
+const GAIA_EQUIRECT =
+  'https://sci.esa.int/documents/33580/35361/1567215018536-ESA_Gaia_DR2_AllSky_Brightness_Colour_Cartesian_4000x2000.png';
 
-/** @type {Array<{out: string, url: string, optional?: boolean, process: (s: import('sharp').Sharp) => import('sharp').Sharp}>} */
+sharp.cache(false);
+sharp.concurrency(2);
+
+const jpeg =
+  (w, h, q = 86) =>
+  (s) =>
+    s.resize(w, h, { fit: 'fill' }).jpeg({ quality: q, mozjpeg: true });
+
+/** @type {Array<{out: string, url: string, label: string, process: (s: import('sharp').Sharp) => import('sharp').Sharp}>} */
 export const TEXTURES = [
+  // Earth — NASA Blue Marble / Black Marble (public domain), via GitHub mirrors
   {
-    // NASA Blue Marble Next Generation (public domain), 4096×2048
+    label: 'Earth day (NASA Blue Marble)',
     out: 'earth/day.jpg',
     url: `${GH}/vasturiano/three-globe/master/example/img/earth-blue-marble.jpg`,
-    process: (s) => s.resize(4096, 2048).jpeg({ quality: 88, mozjpeg: true }),
+    process: jpeg(4096, 2048, 88),
   },
   {
-    // NASA Black Marble / Earth at Night (public domain)
+    label: 'Earth night (NASA Black Marble)',
     out: 'earth/night.jpg',
     url: `${GH}/vasturiano/three-globe/master/example/img/earth-night.jpg`,
-    process: (s) => s.resize(4096, 2048).jpeg({ quality: 85, mozjpeg: true }),
+    process: jpeg(4096, 2048, 85),
   },
   {
-    // Ocean mask derived from NASA Blue Marble (public domain)
+    label: 'Earth ocean mask (NASA)',
     out: 'earth/water.jpg',
     url: `${GH}/turban/webgl-earth/master/images/water_4k.png`,
     process: (s) => s.resize(2048, 1024).greyscale().jpeg({ quality: 85, mozjpeg: true }),
   },
   {
-    // NASA Blue Marble cloud layer (public domain)
+    label: 'Earth clouds (NASA)',
     out: 'earth/clouds.jpg',
     url: `${GH}/turban/webgl-earth/master/images/fair_clouds_4k.png`,
     process: (s) => s.resize(4096, 2048).greyscale().jpeg({ quality: 82, mozjpeg: true }),
   },
+  // Moon — NASA SVS CGI Moon Kit, LRO LROC colour mosaic (public domain)
   {
-    // Moon colour map from the three.js examples (MIT)
+    label: 'Moon (NASA SVS CGI Moon Kit)',
     out: 'moon/moon.jpg',
-    url: `${GH}/mrdoob/three.js/dev/examples/textures/planets/moon_1024.jpg`,
-    process: (s) => s.jpeg({ quality: 88 }),
+    url: `${SVS_MOON}/lroc_color_poles_4k.tif`,
+    process: jpeg(4096, 2048, 88),
   },
-  // Solar System Scope textures (CC BY 4.0). Not reachable from every build
-  // environment; when missing the app shades these bodies procedurally.
-  ...[
-    ['sun', '2k_sun.jpg'],
-    ['mercury', '2k_mercury.jpg'],
-    ['venus', '2k_venus_atmosphere.jpg'],
-    ['mars', '2k_mars.jpg'],
-    ['jupiter', '2k_jupiter.jpg'],
-    ['saturn', '2k_saturn.jpg'],
-    ['saturn-ring', '2k_saturn_ring_alpha.png'],
-    ['uranus', '2k_uranus.jpg'],
-    ['neptune', '2k_neptune.jpg'],
-  ].map(([id, file]) => ({
-    out: `planets/${id}.${file.endsWith('.png') ? 'png' : 'jpg'}`,
-    url: `https://www.solarsystemscope.com/textures/download/${file}`,
-    optional: true,
-    process: (s) => (file.endsWith('.png') ? s.png() : s.jpeg({ quality: 86 })),
-  })),
+  // Planets — Solar System Scope (CC BY 4.0)
+  {
+    label: 'Sun (Solar System Scope)',
+    out: 'planets/sun.jpg',
+    url: `${SSS}/2k_sun.jpg`,
+    process: jpeg(2048, 1024),
+  },
+  {
+    label: 'Mercury (Solar System Scope)',
+    out: 'planets/mercury.jpg',
+    url: `${SSS}/8k_mercury.jpg`,
+    process: jpeg(4096, 2048),
+  },
+  {
+    label: 'Venus atmosphere (Solar System Scope)',
+    out: 'planets/venus.jpg',
+    url: `${SSS}/4k_venus_atmosphere.jpg`,
+    process: jpeg(4096, 2048),
+  },
+  {
+    label: 'Mars (Solar System Scope)',
+    out: 'planets/mars.jpg',
+    url: `${SSS}/8k_mars.jpg`,
+    process: jpeg(4096, 2048),
+  },
+  {
+    label: 'Jupiter (Solar System Scope)',
+    out: 'planets/jupiter.jpg',
+    url: `${SSS}/8k_jupiter.jpg`,
+    process: jpeg(4096, 2048),
+  },
+  {
+    label: 'Saturn (Solar System Scope)',
+    out: 'planets/saturn.jpg',
+    url: `${SSS}/8k_saturn.jpg`,
+    process: jpeg(4096, 2048),
+  },
+  {
+    label: 'Saturn rings (Solar System Scope)',
+    out: 'planets/saturn-ring.png',
+    url: `${SSS}/8k_saturn_ring_alpha.png`,
+    process: (s) => s.resize(2048, null).png({ compressionLevel: 9 }),
+  },
+  {
+    label: 'Uranus (Solar System Scope)',
+    out: 'planets/uranus.jpg',
+    url: `${SSS}/2k_uranus.jpg`,
+    process: jpeg(2048, 1024),
+  },
+  {
+    label: 'Neptune (Solar System Scope)',
+    out: 'planets/neptune.jpg',
+    url: `${SSS}/2k_neptune.jpg`,
+    process: jpeg(2048, 1024),
+  },
+  // Milky Way backdrop — ESA Gaia DR2 all-sky map, equirectangular, galactic coordinates (CC BY-SA 3.0 IGO)
+  {
+    label: 'Milky Way (ESA Gaia DR2 sky map)',
+    out: 'sky/milkyway.jpg',
+    url: GAIA_EQUIRECT,
+    process: (s) =>
+      s
+        .flatten({ background: '#000000' })
+        .resize(4096, 2048, { fit: 'fill' })
+        .jpeg({ quality: 88, mozjpeg: true }),
+  },
 ];
 
 export async function fetchTextures({ force = false } = {}) {
@@ -67,15 +129,15 @@ export async function fetchTextures({ force = false } = {}) {
       available.push(t.out);
       continue;
     }
+    const src = await tryDownload(t.url, t.label, { timeoutMs: 300_000 });
+    if (!src) continue;
     try {
-      const src = await download(t.url);
       await ensureDir(dirname(outPath));
-      await t.process(sharp(src)).toFile(outPath);
+      await t.process(sharp(src, { limitInputPixels: false })).toFile(outPath);
       log('texture', t.out);
       available.push(t.out);
     } catch (e) {
-      if (!t.optional) throw e;
-      log(`skip optional texture ${t.out}: ${e.message}`);
+      console.warn(`[data] WARNING ${t.label}: processing failed (${e.message})`);
     }
   }
   return available;

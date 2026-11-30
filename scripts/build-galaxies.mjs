@@ -1,816 +1,457 @@
 // Builds public/data/galaxies.json and public/data/objects.json.
 //
-// Galaxies: Local Group members (after McConnachie 2012, AJ 144, 4) and a
-// selection of Local Volume galaxies within ~35 Mly (after Karachentsev et al.
-// 2013, AJ 145, 101 — Updated Nearby Galaxy Catalog), hand-transcribed with
-// rounded values: J2000 RA/Dec (deg), distance (Mly), morphological type,
-// optical diameter (kly), position angle (deg), axis ratio b/a, absolute V mag.
-// Notable objects: curated nebulae, clusters and Sgr A*, distances in ly.
-import { log, writeOut } from './lib/util.mjs';
+// Galaxy sources, in order of preference:
+//   1. CDS VizieR: McConnachie (2012, AJ 144, 4; J/AJ/144/4) for the Local Group
+//      and Karachentsev et al. (2013, AJ 145, 101; J/AJ/145/101, the Updated
+//      Nearby Galaxy Catalog) for the Local Volume. Parsed generically from
+//      VizieR's TSV output and validated.
+//   2. If VizieR is unreachable (it currently refuses many cloud networks):
+//      the Local Volume Database (Pace 2025, CC0, GitHub release) for
+//      positions, distances, luminosities and dwarf structure, joined with
+//      OpenNGC (Verga, CC BY-SA 4.0, GitHub) for sizes, position angles,
+//      Hubble types and common names of NGC/IC galaxies.
+//   3. Last resort: the hand-transcribed placeholder (warning printed).
 
-// [name, ra, dec, distMly, type, diamKly, pa, ba, Mv, wiki, group, aliases]
-const G = [
-  [
-    'Andromeda Galaxy',
-    10.6847,
-    41.269,
-    2.54,
-    'Sb',
-    152,
-    35,
-    0.32,
-    -21.5,
-    'Andromeda_Galaxy',
-    'Local Group',
-    'M31,NGC 224',
-  ],
-  [
-    'Triangulum Galaxy',
-    23.4621,
-    30.6599,
-    2.73,
-    'Scd',
-    61,
-    23,
-    0.61,
-    -18.8,
-    'Triangulum_Galaxy',
-    'Local Group',
-    'M33,NGC 598',
-  ],
-  [
-    'Large Magellanic Cloud',
-    80.8942,
-    -69.7561,
-    0.163,
-    'SBm',
-    32,
-    170,
-    0.85,
-    -18.1,
-    'Large_Magellanic_Cloud',
-    'Local Group',
-    'LMC',
-  ],
-  [
-    'Small Magellanic Cloud',
-    13.1867,
-    -72.8286,
-    0.2,
-    'SBm',
-    19,
-    45,
-    0.6,
-    -16.8,
-    'Small_Magellanic_Cloud',
-    'Local Group',
-    'SMC,NGC 292',
-  ],
-  ['M32', 10.6743, 40.8652, 2.49, 'E', 6.5, 170, 0.8, -16.4, 'Messier_32', 'Local Group', 'NGC 221'],
-  ['M110', 10.0921, 41.6853, 2.69, 'dE', 17, 170, 0.5, -16.5, 'Messier_110', 'Local Group', 'NGC 205'],
-  ['NGC 185', 9.7415, 48.3374, 2.02, 'dE', 8, 35, 0.8, -14.8, 'NGC_185', 'Local Group', ''],
-  ['NGC 147', 8.3005, 48.5087, 2.53, 'dE', 10, 25, 0.6, -14.6, 'NGC_147', 'Local Group', ''],
-  ['IC 10', 5.0721, 59.3039, 2.59, 'Irr', 5, 130, 0.8, -15.0, 'IC_10', 'Local Group', ''],
-  ['IC 1613', 16.1992, 2.1178, 2.38, 'Irr', 11, 60, 0.9, -15.2, 'IC_1613', 'Local Group', ''],
-  [
-    "Barnard's Galaxy",
-    296.2358,
-    -14.8031,
-    1.63,
-    'Irr',
-    7,
-    10,
-    0.6,
-    -15.2,
-    "Barnard's_Galaxy",
-    'Local Group',
-    'NGC 6822',
-  ],
-  [
-    'Wolf–Lundmark–Melotte',
-    0.4923,
-    -15.4608,
-    3.04,
-    'Irr',
-    8,
-    4,
-    0.35,
-    -14.2,
-    'Wolf–Lundmark–Melotte',
-    'Local Group',
-    'WLM',
-  ],
-  ['Leo A', 149.8604, 30.7464, 2.6, 'Irr', 3.3, 114, 0.6, -12.1, 'Leo_A', 'Local Group', ''],
-  ['Sextans A', 152.7533, -4.6928, 4.3, 'Irr', 5, 0, 0.9, -14.3, 'Sextans_A', 'Antlia–Sextans Group', ''],
-  ['Sextans B', 150.0004, 5.3322, 4.4, 'Irr', 5, 100, 0.7, -14.0, 'Sextans_B', 'Antlia–Sextans Group', ''],
-  ['NGC 3109', 150.7804, -26.1597, 4.3, 'SBm', 25, 93, 0.2, -15.3, 'NGC_3109', 'Antlia–Sextans Group', ''],
-  [
-    'Pegasus Dwarf Irregular',
-    352.1508,
-    14.7433,
-    3.0,
-    'Irr',
-    4,
-    122,
-    0.5,
-    -12.2,
-    'Pegasus_Dwarf_Irregular_Galaxy',
-    'Local Group',
-    'DDO 216',
-  ],
-  [
-    'Sagittarius Dwarf Irregular',
-    292.4958,
-    -17.6808,
-    3.5,
-    'Irr',
-    1.5,
-    90,
-    0.6,
-    -11.5,
-    'Sagittarius_Dwarf_Irregular_Galaxy',
-    'Local Group',
-    'SagDIG',
-  ],
-  [
-    'Aquarius Dwarf',
-    311.7175,
-    -12.8478,
-    3.2,
-    'Irr',
-    1.5,
-    95,
-    0.5,
-    -10.6,
-    'Aquarius_Dwarf',
-    'Local Group',
-    'DDO 210',
-  ],
-  ['Phoenix Dwarf', 27.7763, -44.4447, 1.44, 'dSph', 2, 5, 0.8, -9.9, 'Phoenix_Dwarf', 'Local Group', ''],
-  ['Tucana Dwarf', 340.4567, -64.4194, 2.87, 'dSph', 1.5, 97, 0.5, -9.5, 'Tucana_Dwarf', 'Local Group', ''],
-  ['Cetus Dwarf', 6.5458, -11.0444, 2.46, 'dSph', 3, 63, 0.67, -11.2, 'Cetus_Dwarf', 'Local Group', ''],
-  [
-    'Antlia Dwarf',
-    150.005,
-    -27.3333,
-    4.3,
-    'dSph',
-    2,
-    0,
-    0.7,
-    -10.4,
-    'Antlia_Dwarf',
-    'Antlia–Sextans Group',
-    '',
-  ],
-  ['Andromeda I', 11.4154, 38.0412, 2.4, 'dSph', 3, 22, 0.78, -11.7, 'Andromeda_I', 'Local Group', ''],
-  ['Andromeda II', 19.1242, 33.4192, 2.13, 'dSph', 4, 34, 0.8, -12.4, 'Andromeda_II', 'Local Group', ''],
-  ['Andromeda III', 8.8904, 36.4989, 2.44, 'dSph', 2, 138, 0.48, -10.0, 'Andromeda_III', 'Local Group', ''],
-  [
-    'Cassiopeia Dwarf',
-    351.6321,
-    50.6758,
-    2.49,
-    'dSph',
-    3,
-    94,
-    0.87,
-    -12.6,
-    'Cassiopeia_Dwarf',
-    'Local Group',
-    'Andromeda VII',
-  ],
-  ['Leo I', 152.1171, 12.3065, 0.82, 'dSph', 2.5, 78, 0.79, -12.0, 'Leo_I_(dwarf_galaxy)', 'Local Group', ''],
-  ['Leo II', 168.37, 22.1517, 0.69, 'dSph', 1.2, 12, 0.93, -9.8, 'Leo_II_(dwarf_galaxy)', 'Local Group', ''],
-  [
-    'Fornax Dwarf',
-    39.9971,
-    -34.4492,
-    0.46,
-    'dSph',
-    6,
-    41,
-    0.7,
-    -13.4,
-    'Fornax_Dwarf_Spheroidal_Galaxy',
-    'Local Group',
-    '',
-  ],
-  [
-    'Sculptor Dwarf',
-    15.0392,
-    -33.7089,
-    0.29,
-    'dSph',
-    3,
-    99,
-    0.68,
-    -10.8,
-    'Sculptor_Dwarf_Galaxy',
-    'Local Group',
-    '',
-  ],
-  ['Draco Dwarf', 260.0517, 57.9153, 0.26, 'dSph', 2.5, 89, 0.69, -8.8, 'Draco_Dwarf', 'Local Group', ''],
-  [
-    'Ursa Minor Dwarf',
-    227.2854,
-    67.2225,
-    0.2,
-    'dSph',
-    1.5,
-    50,
-    0.44,
-    -8.8,
-    'Ursa_Minor_Dwarf',
-    'Local Group',
-    '',
-  ],
-  [
-    'Carina Dwarf',
-    100.4029,
-    -50.9661,
-    0.33,
-    'dSph',
-    1.5,
-    65,
-    0.67,
-    -9.1,
-    'Carina_Dwarf_Spheroidal_Galaxy',
-    'Local Group',
-    '',
-  ],
-  [
-    'Sextans Dwarf',
-    153.2625,
-    -1.6147,
-    0.28,
-    'dSph',
-    3,
-    56,
-    0.65,
-    -9.3,
-    'Sextans_Dwarf_Spheroidal_Galaxy',
-    'Local Group',
-    '',
-  ],
-  [
-    'Sagittarius Dwarf Spheroidal',
-    283.8313,
-    -30.5453,
-    0.07,
-    'dSph',
-    10,
-    102,
-    0.36,
-    -13.5,
-    'Sagittarius_Dwarf_Spheroidal_Galaxy',
-    'Local Group',
-    'Sgr dSph',
-  ],
-  ['Boötes I', 210.025, 14.5, 0.197, 'dSph', 0.7, 6, 0.6, -6.3, 'Boötes_I_(dwarf_galaxy)', 'Local Group', ''],
-  ['NGC 55', 3.7233, -39.1967, 6.5, 'SBm', 70, 108, 0.17, -18.5, 'NGC_55', 'Sculptor Group', ''],
-  ['NGC 300', 13.7229, -37.6844, 6.1, 'Sd', 53, 111, 0.7, -18.5, 'NGC_300', 'Sculptor Group', ''],
-  [
-    'Sculptor Galaxy',
-    11.888,
-    -25.2883,
-    11.4,
-    'SBc',
-    90,
-    52,
-    0.25,
-    -20.9,
-    'Sculptor_Galaxy',
-    'Sculptor Group',
-    'NGC 253',
-  ],
-  ['NGC 247', 11.7857, -20.7606, 11.1, 'SBd', 70, 174, 0.32, -18.8, 'NGC_247', 'Sculptor Group', ''],
-  ['NGC 7793', 359.4579, -32.5911, 12.7, 'Sd', 35, 98, 0.6, -18.6, 'NGC_7793', 'Sculptor Group', ''],
-  [
-    "Bode's Galaxy",
-    148.8882,
-    69.0653,
-    11.8,
-    'Sab',
-    90,
-    157,
-    0.52,
-    -21.1,
-    "Bode's_Galaxy",
-    'M81 Group',
-    'M81,NGC 3031',
-  ],
-  [
-    'Cigar Galaxy',
-    148.9696,
-    69.6797,
-    11.5,
-    'Irr',
-    37,
-    65,
-    0.38,
-    -19.6,
-    'Messier_82',
-    'M81 Group',
-    'M82,NGC 3034',
-  ],
-  ['NGC 3077', 150.8292, 68.7339, 12.8, 'Irr', 20, 45, 0.8, -17.8, 'NGC_3077', 'M81 Group', ''],
-  ['NGC 2403', 114.2142, 65.6025, 10.4, 'Scd', 50, 127, 0.56, -19.2, 'NGC_2403', 'M81 Group', ''],
-  [
-    "Coddington's Nebula",
-    157.0975,
-    68.4122,
-    13.0,
-    'SBm',
-    50,
-    50,
-    0.42,
-    -17.5,
-    'IC_2574',
-    'M81 Group',
-    'IC 2574',
-  ],
-  ['Holmberg II', 124.7708, 70.7219, 11.1, 'Irr', 25, 15, 0.8, -16.7, 'Holmberg_II', 'M81 Group', ''],
-  [
-    'IC 342',
-    56.7021,
-    68.0961,
-    10.7,
-    'Scd',
-    75,
-    0,
-    0.95,
-    -21.0,
-    'IC_342',
-    'IC 342 / Maffei Group',
-    'Hidden Galaxy',
-  ],
-  ['Maffei 1', 39.1479, 59.6547, 9.6, 'E', 75, 84, 0.7, -20.5, 'Maffei_1', 'IC 342 / Maffei Group', ''],
-  ['Maffei 2', 40.4792, 59.6042, 9.8, 'SBbc', 60, 26, 0.3, -20.0, 'Maffei_2', 'IC 342 / Maffei Group', ''],
-  [
-    'Dwingeloo 1',
-    44.0792,
-    58.9075,
-    9.8,
-    'SBcd',
-    40,
-    112,
-    0.5,
-    -19.0,
-    'Dwingeloo_1',
-    'IC 342 / Maffei Group',
-    '',
-  ],
-  [
-    'Centaurus A',
-    201.3651,
-    -43.0191,
-    12.4,
-    'E',
-    60,
-    35,
-    0.78,
-    -21.5,
-    'Centaurus_A',
-    'Centaurus A / M83 Group',
-    'NGC 5128',
-  ],
-  [
-    'Southern Pinwheel Galaxy',
-    204.2538,
-    -29.8658,
-    15.2,
-    'SBc',
-    55,
-    45,
-    0.9,
-    -20.8,
-    'Messier_83',
-    'Centaurus A / M83 Group',
-    'M83,NGC 5236',
-  ],
-  [
-    'NGC 4945',
-    196.3644,
-    -49.4682,
-    12.4,
-    'SBcd',
-    80,
-    43,
-    0.19,
-    -20.5,
-    'NGC_4945',
-    'Centaurus A / M83 Group',
-    '',
-  ],
-  ['NGC 5102', 199.7333, -36.63, 11.1, 'S0', 30, 48, 0.3, -18.0, 'NGC_5102', 'Centaurus A / M83 Group', ''],
-  [
-    'Circinus Galaxy',
-    213.2913,
-    -65.3392,
-    13.7,
-    'Sb',
-    40,
-    30,
-    0.45,
-    -19.0,
-    'Circinus_Galaxy',
-    'Centaurus A / M83 Group',
-    '',
-  ],
-  [
-    'NGC 5068',
-    199.7283,
-    -21.0389,
-    17.0,
-    'SBcd',
-    40,
-    110,
-    0.87,
-    -19.0,
-    'NGC_5068',
-    'Centaurus A / M83 Group',
-    '',
-  ],
-  [
-    'Cat’s Eye Galaxy',
-    192.7213,
-    41.1203,
-    16.0,
-    'Sab',
-    50,
-    105,
-    0.81,
-    -20.0,
-    'Messier_94',
-    'Canes Venatici I Group',
-    'M94,NGC 4736',
-  ],
-  [
-    'Black Eye Galaxy',
-    194.1825,
-    21.6828,
-    17.3,
-    'Sab',
-    54,
-    115,
-    0.54,
-    -20.6,
-    'Black_Eye_Galaxy',
-    'Canes Venatici I Group',
-    'M64,NGC 4826',
-  ],
-  [
-    'Messier 106',
-    184.7396,
-    47.304,
-    23.7,
-    'SBbc',
-    135,
-    150,
-    0.39,
-    -21.2,
-    'Messier_106',
-    'Canes Venatici II Group',
-    'M106,NGC 4258',
-  ],
-  [
-    'Sunflower Galaxy',
-    198.9555,
-    42.0293,
-    29.3,
-    'Sbc',
-    98,
-    105,
-    0.57,
-    -21.1,
-    'Sunflower_Galaxy',
-    'M51 Group',
-    'M63,NGC 5055',
-  ],
-  [
-    'Whirlpool Galaxy',
-    202.4696,
-    47.1952,
-    23.0,
-    'Sbc',
-    76,
-    163,
-    0.85,
-    -21.1,
-    'Whirlpool_Galaxy',
-    'M51 Group',
-    'M51,NGC 5194',
-  ],
-  ['NGC 5195', 202.4983, 47.2661, 23.0, 'S0', 45, 79, 0.79, -19.6, 'NGC_5195', 'M51 Group', 'M51b'],
-  [
-    'Pinwheel Galaxy',
-    210.8023,
-    54.3489,
-    20.9,
-    'Scd',
-    170,
-    39,
-    0.94,
-    -21.6,
-    'Pinwheel_Galaxy',
-    'M101 Group',
-    'M101,NGC 5457',
-  ],
-  ['NGC 4214', 183.9133, 36.3269, 9.6, 'Irr', 25, 133, 0.78, -17.6, 'NGC_4214', 'Canes Venatici I Group', ''],
-  ['NGC 4449', 187.0463, 44.0936, 12.5, 'Irr', 20, 45, 0.7, -18.2, 'NGC_4449', 'Canes Venatici I Group', ''],
-  [
-    'NGC 4244',
-    184.3733,
-    37.8072,
-    14.0,
-    'Scd',
-    60,
-    48,
-    0.1,
-    -18.6,
-    'NGC_4244',
-    'Canes Venatici I Group',
-    'Silver Needle',
-  ],
-  [
-    'Fireworks Galaxy',
-    308.718,
-    60.1539,
-    25.2,
-    'Scd',
-    100,
-    52,
-    0.85,
-    -21.4,
-    'Fireworks_Galaxy',
-    'NGC 6946 Group',
-    'NGC 6946',
-  ],
-  ['NGC 1569', 67.7046, 64.8481, 11.0, 'Irr', 9, 120, 0.5, -17.0, 'NGC_1569', 'IC 342 / Maffei Group', ''],
-  ["Mirach's Ghost", 17.3625, 35.7183, 10.0, 'S0', 10, 0, 0.95, -16.5, 'NGC_404', 'Field', 'NGC 404'],
-  ['NGC 1313', 49.5667, -66.4981, 14.0, 'SBd', 50, 170, 0.75, -19.0, 'NGC_1313', 'Field', ''],
-  ['NGC 3621', 169.5688, -32.8142, 22.0, 'Sd', 75, 159, 0.55, -20.0, 'NGC_3621', 'Field', ''],
-  ['NGC 6503', 267.36, 70.144, 17.0, 'Scd', 30, 123, 0.33, -18.8, 'NGC_6503', 'Field', ''],
-  [
-    'Whale Galaxy',
-    190.5333,
-    32.5417,
-    25.0,
-    'SBd',
-    140,
-    86,
-    0.17,
-    -21.0,
-    'Whale_Galaxy',
-    'NGC 4631 Group',
-    'NGC 4631',
-  ],
-  [
-    'Hockey Stick Galaxy',
-    190.99,
-    32.17,
-    25.0,
-    'SBm',
-    90,
-    33,
-    0.2,
-    -19.0,
-    'NGC_4656_and_NGC_4657',
-    'NGC 4631 Group',
-    'NGC 4656',
-  ],
-  [
-    'Sombrero Galaxy',
-    189.9976,
-    -11.6231,
-    31.1,
-    'Sa',
-    50,
-    90,
-    0.4,
-    -22.0,
-    'Sombrero_Galaxy',
-    'M104 Group',
-    'M104,NGC 4594',
-  ],
-  [
-    'Phantom Galaxy',
-    24.1739,
-    15.7836,
-    32.0,
-    'Sc',
-    95,
-    25,
-    0.92,
-    -20.7,
-    'Messier_74',
-    'M74 Group',
-    'M74,NGC 628',
-  ],
-  ['NGC 2903', 143.0421, 21.5008, 30.0, 'SBbc', 100, 17, 0.47, -21.0, 'NGC_2903', 'Field', ''],
-  ['NGC 891', 35.6392, 42.3492, 30.0, 'Sb', 120, 22, 0.12, -21.0, 'NGC_891', 'NGC 1023 Group', ''],
-  ['NGC 2683', 133.1721, 33.4219, 30.0, 'Sb', 65, 44, 0.24, -20.0, 'NGC_2683', 'Field', 'UFO Galaxy'],
-  [
-    'Messier 65',
-    169.733,
-    13.0922,
-    35.0,
-    'Sa',
-    90,
-    174,
-    0.3,
-    -21.0,
-    'Messier_65',
-    'Leo Triplet',
-    'M65,NGC 3623',
-  ],
-  [
-    'Messier 66',
-    170.0626,
-    12.9915,
-    36.0,
-    'SBb',
-    95,
-    173,
-    0.45,
-    -21.5,
-    'Messier_66',
-    'Leo Triplet',
-    'M66,NGC 3627',
-  ],
-  [
-    'Hamburger Galaxy',
-    170.0709,
-    13.5893,
-    35.0,
-    'Sb',
-    100,
-    104,
-    0.2,
-    -21.3,
-    'NGC_3628',
-    'Leo Triplet',
-    'NGC 3628',
-  ],
-  [
-    'Messier 96',
-    161.6906,
-    11.8199,
-    31.0,
-    'SBab',
-    66,
-    25,
-    0.68,
-    -20.9,
-    'Messier_96',
-    'Leo I Group',
-    'M96,NGC 3368',
-  ],
-  [
-    'Messier 95',
-    160.9904,
-    11.7036,
-    33.0,
-    'SBb',
-    75,
-    0,
-    0.75,
-    -20.5,
-    'Messier_95',
-    'Leo I Group',
-    'M95,NGC 3351',
-  ],
-  [
-    'Messier 105',
-    161.9567,
-    12.5816,
-    32.0,
-    'E',
-    55,
-    70,
-    0.87,
-    -20.9,
-    'Messier_105',
-    'Leo I Group',
-    'M105,NGC 3379',
-  ],
-];
+import { tryDownload, log, warn, writeOut, parseCsv, readText } from './lib/util.mjs';
+import { PLACEHOLDER_GALAXIES } from './placeholders/galaxies.mjs';
+import { NOTABLE_OBJECTS } from './data-notable-objects.mjs';
 
-// [name, ra, dec, distLy, kind, sizeLy, color, wiki, aliases]
-const OBJECTS = [
-  ['Orion Nebula', 83.8221, -5.3911, 1344, 'emission', 24, '#ff6f8f', 'Orion_Nebula', 'M42,NGC 1976'],
-  ['Pleiades', 56.75, 24.1167, 444, 'open-cluster', 43, '#9ec8ff', 'Pleiades', 'M45,Seven Sisters'],
-  ['Hyades', 66.75, 15.8667, 153, 'open-cluster', 60, '#ffe2b0', 'Hyades_(star_cluster)', 'Melotte 25'],
-  ['Crab Nebula', 83.6331, 22.0145, 6500, 'snr', 11, '#8fd0ff', 'Crab_Nebula', 'M1,NGC 1952'],
-  ['Ring Nebula', 283.3963, 33.0292, 2570, 'planetary', 1.3, '#7fe8d0', 'Ring_Nebula', 'M57,NGC 6720'],
-  ['Helix Nebula', 337.4108, -20.8372, 655, 'planetary', 2.9, '#7fe8d0', 'Helix_Nebula', 'NGC 7293'],
-  [
-    'Eagle Nebula',
-    274.7,
-    -13.8167,
-    5700,
-    'emission',
-    70,
-    '#ff7a6a',
-    'Eagle_Nebula',
-    'M16,Pillars of Creation',
-  ],
-  ['Lagoon Nebula', 270.925, -24.3833, 4100, 'emission', 110, '#ff6f8f', 'Lagoon_Nebula', 'M8,NGC 6523'],
-  ['Trifid Nebula', 270.675, -22.9717, 5200, 'emission', 42, '#ff8fb0', 'Trifid_Nebula', 'M20,NGC 6514'],
-  [
-    'Carina Nebula',
-    161.265,
-    -59.8667,
-    8500,
-    'emission',
-    230,
-    '#ff8a70',
-    'Carina_Nebula',
-    'NGC 3372,Eta Carinae Nebula',
-  ],
-  ['Horsehead Nebula', 85.2458, -2.4583, 1375, 'dark', 3.5, '#ff7f7f', 'Horsehead_Nebula', 'Barnard 33'],
-  ['Omega Centauri', 201.6971, -47.4795, 17090, 'globular', 150, '#ffe6c0', 'Omega_Centauri', 'NGC 5139'],
-  [
-    'Hercules Globular Cluster',
-    250.4235,
-    36.4613,
-    22200,
-    'globular',
-    145,
-    '#ffe6c0',
-    'Messier_13',
-    'M13,NGC 6205',
-  ],
-  ['47 Tucanae', 6.0236, -72.0813, 13000, 'globular', 120, '#ffe6c0', '47_Tucanae', 'NGC 104'],
-  ['Rosette Nebula', 98.0, 4.95, 5200, 'emission', 130, '#ff6f7a', 'Rosette_Nebula', 'NGC 2237'],
-  [
-    'North America Nebula',
-    314.75,
-    44.3333,
-    2590,
-    'emission',
-    90,
-    '#ff6f7a',
-    'North_America_Nebula',
-    'NGC 7000',
-  ],
-  ['Veil Nebula', 312.9, 30.7, 2400, 'snr', 110, '#8fd0ff', 'Veil_Nebula', 'Cygnus Loop'],
-  ['Cat’s Eye Nebula', 269.6392, 66.6331, 3300, 'planetary', 0.4, '#7fe8d0', "Cat's_Eye_Nebula", 'NGC 6543'],
-  [
-    'Double Cluster',
-    34.75,
-    57.1333,
-    7500,
-    'open-cluster',
-    70,
-    '#b8d8ff',
-    'Double_Cluster',
-    'NGC 869,NGC 884',
-  ],
-  [
-    'Sagittarius A*',
-    266.4168,
-    -29.0078,
-    26670,
-    'black-hole',
-    0.0001,
-    '#ffb070',
-    'Sagittarius_A*',
-    'Sgr A*,Galactic Centre',
-  ],
-  ['Pillars of Creation', 274.7, -13.85, 5700, 'emission', 4, '#ff9a80', 'Pillars_of_Creation', ''],
-];
+const LY_PER_PC = 3.261563777;
+const VIZIER = 'https://vizier.cds.unistra.fr/viz-bin/asu-tsv';
+const LVDB_VERSION_URL =
+  'https://raw.githubusercontent.com/apace7/local_volume_database/main/code/release_version.txt';
+const OPENNGC_URL = 'https://raw.githubusercontent.com/mattiaverga/OpenNGC/master/database_files/NGC.csv';
+const OPENNGC_ADDENDUM_URL =
+  'https://raw.githubusercontent.com/mattiaverga/OpenNGC/master/database_files/addendum.csv';
+
+const DEG = Math.PI / 180;
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+/** "NGC 253" / "NGC0253" / "M 31" / "M031" → canonical key. */
+export function nameKey(name) {
+  const s = String(name).toUpperCase().replace(/\s+/g, '');
+  const m = /^(NGC|IC|M|UGC|UGCA|ESO|PGC|DDO)0*(\d+)([A-Z]?)$/.exec(s);
+  return m ? `${m[1]}${Number(m[2])}${m[3]}` : s;
+}
+
+/** Sexagesimal "00:42:44.35" (hours) / "+41:16:08.6" (deg) → degrees. */
+function sexa(str, hours) {
+  if (!str) return NaN;
+  const m = /^([+-]?)(\d+):(\d+):([\d.]+)$/.exec(str.trim());
+  if (!m) return Number(str);
+  const v = Number(m[2]) + Number(m[3]) / 60 + Number(m[4]) / 3600;
+  return (m[1] === '-' ? -v : v) * (hours ? 15 : 1);
+}
+
+const dmToMly = (dm) => (Math.pow(10, (dm + 5) / 5) * LY_PER_PC) / 1e6;
+/** Physical diameter (kly) of an angular size (arcmin) at distance (Mly). */
+const arcminToKly = (arcmin, distMly) => 2 * distMly * 1000 * Math.tan((arcmin / 60 / 2) * DEG);
+/** Rough optical diameter from luminosity when no size is catalogued (kly). */
+const sizeFromMag = (mv) => Math.pow(10, -0.2 * mv - 2.7) * LY_PER_PC; // kpc → kly
+
+/** Hubble type string → the app's type vocabulary. */
+export function mapHubble(h) {
+  if (!h) return null;
+  const t = h.trim();
+  if (/^E/.test(t)) return 'E';
+  if (/^S0|^SA0|^SB0|^SAB0/.test(t)) return 'S0';
+  if (/^I|m$|^dI/.test(t)) return /^SB|^IB|^SAB/.test(t) ? 'SBm' : 'Irr';
+  const stage = (/([abcd]+)/.exec(t.replace(/^S(AB|A|B)?/, '')) ?? [])[1] ?? 'b';
+  return (/^SB|^SAB/.test(t) ? 'SB' : 'S') + stage;
+}
+
+// ---------------------------------------------------------------------------
+// OpenNGC (structure + common names)
+// ---------------------------------------------------------------------------
+
+async function loadOpenNgc() {
+  const files = [
+    await tryDownload(OPENNGC_URL, 'OpenNGC catalogue', { name: 'openngc-NGC.csv' }),
+    await tryDownload(OPENNGC_ADDENDUM_URL, 'OpenNGC addendum', { name: 'openngc-addendum.csv' }),
+  ].filter(Boolean);
+  if (!files.length) return null;
+  const byKey = new Map();
+  for (const f of files) {
+    for (const r of parseCsv(await readText(f), ';')) {
+      // Skip duplicate / non-existent designations (e.g. "M102 → Dup of M101").
+      if (r.Type === 'Dup' || r.Type === 'NonEx') continue;
+      const commons = r['Common names'] ? r['Common names'].split(',').map((x) => x.trim()) : [];
+      const rec = {
+        name: r.Name,
+        type: r.Type,
+        ra: sexa(r.RA, true),
+        dec: sexa(r.Dec, false),
+        majAx: Number(r.MajAx) || null,
+        minAx: Number(r.MinAx) || null,
+        pa: r.PosAng === '' ? null : Number(r.PosAng),
+        vmag: r['V-Mag'] === '' ? null : Number(r['V-Mag']),
+        bmag: r['B-Mag'] === '' ? null : Number(r['B-Mag']),
+        hubble: r.Hubble || null,
+        messier: r.M ? Number(r.M) : null,
+        common: commons.find((c) => /Galaxy|Cloud/.test(c)) ?? commons[0] ?? null,
+        identifiers: r.Identifiers ? r.Identifiers.split(',').map((s) => s.trim()) : [],
+      };
+      const put = (k) => {
+        const prev = byKey.get(k);
+        if (!prev || (!prev.majAx && rec.majAx)) byKey.set(k, rec);
+      };
+      put(nameKey(r.Name));
+      if (rec.messier) put(`M${rec.messier}`);
+      for (const id of rec.identifiers) if (/^(UGC|UGCA|ESO|PGC|DDO) ?\d/.test(id)) put(nameKey(id));
+    }
+  }
+  log(`OpenNGC: ${byKey.size} keys`);
+  return byKey;
+}
+
+// ---------------------------------------------------------------------------
+// 1. VizieR (McConnachie 2012 + UNGC)
+// ---------------------------------------------------------------------------
+
+/** Splits VizieR asu-tsv output into tables of {columns, units, rows}. */
+export function parseVizierTsv(text) {
+  const tables = [];
+  let cur = null;
+  let stage = 0;
+  for (const line of text.split(/\r?\n/)) {
+    if (line.startsWith('#')) {
+      const m = /^#Table\s+([^:\s]+)/.exec(line);
+      if (m) {
+        cur = { name: m[1], columns: [], units: [], rows: [] };
+        tables.push(cur);
+        stage = 0;
+      }
+      continue;
+    }
+    if (line.trim() === '') {
+      if (cur && stage === 3) cur = null;
+      continue;
+    }
+    if (!cur) {
+      cur = { name: `table${tables.length + 1}`, columns: [], units: [], rows: [] };
+      tables.push(cur);
+      stage = 0;
+    }
+    const cells = line.split('\t').map((c) => c.trim());
+    if (stage === 0) {
+      cur.columns = cells;
+      stage = 1;
+    } else if (stage === 1) {
+      cur.units = cells;
+      stage = 2;
+    } else if (stage === 2 && /^-+$/.test(cells[0] || '-')) {
+      stage = 3;
+    } else {
+      stage = 3;
+      cur.rows.push(Object.fromEntries(cur.columns.map((c, i) => [c, cells[i] ?? ''])));
+    }
+  }
+  return tables;
+}
+
+function pick(cols, ...patterns) {
+  for (const p of patterns) {
+    const c = cols.find((x) => p.test(x));
+    if (c) return c;
+  }
+  return null;
+}
+
+/** Maps a VizieR table to normalised galaxy records, or null if it doesn't look like one. */
+function vizierRecords(table) {
+  const cols = table.columns;
+  const unit = (c) => (table.units[cols.indexOf(c)] || '').toLowerCase();
+  const cName = pick(cols, /^(Name|Galaxy|Gal)$/i, /name/i);
+  const cRa = pick(cols, /^_RAJ2000$/, /^RAJ2000$/);
+  const cDe = pick(cols, /^_DEJ2000$/, /^DEJ2000$/);
+  const cDist = pick(cols, /^Dist$/i, /^D$/, /^D\(?Mpc\)?$/i);
+  const cDm = pick(cols, /^\(m-M\)0?o?$/i, /^DM$/i, /^\(m-M\)/i);
+  const cMv = pick(cols, /^MV$/, /^Mv$/, /^M_?V$/);
+  const cMb = pick(cols, /^MB$/, /^M_?B$/);
+  const cBmag = pick(cols, /^Bmag$/i, /^Btot$/i, /^BT$/i);
+  const cDiam = pick(cols, /^a26$/i, /^D25$/i, /^a25$/i, /^Diam/i);
+  const cRh = pick(cols, /^rh$/i, /^rhalf$/i, /^r_?h$/i);
+  const cPa = pick(cols, /^PA$/i);
+  const cEll = pick(cols, /^(e|ell|epsilon|Ellip)$/i);
+  const cInc = pick(cols, /^inc$/i, /^i$/);
+  const cT = pick(cols, /^TType$/i, /^T$/, /^Type$/i, /^Morph$/i);
+  if (!cName || !cRa || !cDe || !(cDist || cDm)) return null;
+  const out = [];
+  for (const r of table.rows) {
+    const ra = Number(r[cRa]);
+    const dec = Number(r[cDe]);
+    let distMly = NaN;
+    if (cDist && r[cDist] !== '') {
+      const v = Number(r[cDist]);
+      const u = unit(cDist);
+      distMly = u.includes('kpc') ? (v * 1e3 * LY_PER_PC) / 1e6 : (v * 1e6 * LY_PER_PC) / 1e6;
+    } else if (cDm && r[cDm] !== '') distMly = dmToMly(Number(r[cDm]));
+    if (!Number.isFinite(ra) || !Number.isFinite(dec) || !Number.isFinite(distMly) || distMly <= 0) continue;
+    const dm = 5 * Math.log10((distMly * 1e6) / LY_PER_PC) - 5;
+    let mv = cMv && r[cMv] !== '' ? Number(r[cMv]) : NaN;
+    if (!Number.isFinite(mv) && cMb && r[cMb] !== '') mv = Number(r[cMb]) - 0.7;
+    if (!Number.isFinite(mv) && cBmag && r[cBmag] !== '') mv = Number(r[cBmag]) - dm - 0.7;
+    out.push({
+      name: r[cName],
+      ra,
+      dec,
+      distMly,
+      mv,
+      diamArcmin: cDiam && r[cDiam] !== '' ? Number(r[cDiam]) : null,
+      rhArcmin: cRh && r[cRh] !== '' && unit(cRh).includes('arcmin') ? Number(r[cRh]) : null,
+      pa: cPa && r[cPa] !== '' ? Number(r[cPa]) : null,
+      ba: cEll && r[cEll] !== '' ? 1 - Number(r[cEll]) : null,
+      inc: cInc && r[cInc] !== '' ? Number(r[cInc]) : null,
+      ttype: cT ? r[cT] : null,
+    });
+  }
+  return out;
+}
+
+async function fromVizier(ngc) {
+  const params = '&-out.max=unlimited&-out.all&-out.add=_RAJ2000,_DEJ2000&-oc.form=dec';
+  const recs = [];
+  for (const [src, label] of [
+    ['J/AJ/145/101', 'VizieR UNGC (Karachentsev 2013)'],
+    ['J/AJ/144/4', 'VizieR McConnachie 2012'],
+  ]) {
+    const f = await tryDownload(`${VIZIER}?-source=${src}${params}`, label, {
+      name: `vizier-${src.replace(/\//g, '_')}.tsv`,
+      retries: 1,
+    });
+    if (!f) return null;
+    const text = await readText(f);
+    if (/Page unavailable/i.test(text)) {
+      warn(`${label}: CDS returned "page unavailable"`);
+      return null;
+    }
+    const tables = parseVizierTsv(text)
+      .map((t) => vizierRecords(t))
+      .filter(Boolean);
+    const best = tables.sort((a, b) => b.length - a.length)[0];
+    if (!best || best.length < 50) {
+      warn(`${label}: could not parse a galaxy table`);
+      return null;
+    }
+    // McConnachie (second) overrides UNGC entries for Local Group members.
+    for (const r of best) {
+      const k = nameKey(r.name);
+      const i = recs.findIndex((x) => nameKey(x.name) === k);
+      if (i >= 0)
+        recs[i] = {
+          ...recs[i],
+          ...Object.fromEntries(Object.entries(r).filter(([, v]) => v !== null && !Number.isNaN(v))),
+        };
+      else recs.push(r);
+    }
+  }
+  return recs.map((r) => finishRecord(r, ngc, 'VizieR'));
+}
+
+// ---------------------------------------------------------------------------
+// 2. Local Volume Database (+ OpenNGC)
+// ---------------------------------------------------------------------------
+
+/**
+ * Display names / Wikipedia titles for objects whose catalogue designation is
+ * terse (names only — no physical values are overridden here).
+ */
+const DISPLAY = {
+  'NGC 253': ['Sculptor Galaxy', 'Sculptor_Galaxy'],
+  LMC: ['Large Magellanic Cloud', 'Large_Magellanic_Cloud'],
+  SMC: ['Small Magellanic Cloud', 'Small_Magellanic_Cloud'],
+  'M 32': ['M32', 'Messier_32'],
+  'NGC 205': ['M110', 'Messier_110'],
+  M101: ['Pinwheel Galaxy', 'Pinwheel_Galaxy'],
+  Sagittarius: ['Sagittarius Dwarf Spheroidal', 'Sagittarius_Dwarf_Spheroidal_Galaxy'],
+  Sculptor: ['Sculptor Dwarf', 'Sculptor_Dwarf_Galaxy'],
+  Fornax: ['Fornax Dwarf', 'Fornax_Dwarf_Spheroidal_Galaxy'],
+  Draco: ['Draco Dwarf', 'Draco_Dwarf'],
+  'Ursa Minor': ['Ursa Minor Dwarf', 'Ursa_Minor_Dwarf'],
+  Carina: ['Carina Dwarf', 'Carina_Dwarf_Spheroidal_Galaxy'],
+  Sextans: ['Sextans Dwarf', 'Sextans_Dwarf_Spheroidal_Galaxy'],
+  'Leo I': ['Leo I', 'Leo_I_(dwarf_galaxy)'],
+  'Leo II': ['Leo II', 'Leo_II_(dwarf_galaxy)'],
+  'Leo A': ['Leo A', 'Leo_A'],
+};
+
+const HOST_GROUP = {
+  mw: 'Milky Way satellite',
+  m31: 'Andromeda satellite',
+  m_031: 'Andromeda satellite',
+  m_033: 'Triangulum satellite',
+  m_081: 'M81 Group',
+  ngc_0253: 'Sculptor Group',
+  ngc_5128: 'Centaurus A Group',
+};
+
+async function fromLvdb(ngc) {
+  const vfile = await tryDownload(LVDB_VERSION_URL, 'LVDB version', { name: 'lvdb-version.txt' });
+  if (!vfile) return null;
+  const version = (await readText(vfile)).trim().split(/\s+/)[0];
+  const file = await tryDownload(
+    `https://github.com/apace7/local_volume_database/releases/download/${version}/comb_all.csv`,
+    'Local Volume Database',
+    { name: `lvdb-${version}-comb_all.csv` },
+  );
+  if (!file) return null;
+  const rows = parseCsv(await readText(file));
+  const recs = [];
+  for (const r of rows) {
+    if (!(r.table.startsWith('dwarf') || r.table === 'misc')) continue;
+    if (r.confirmed_galaxy === '0' || r.confirmed_real === '0') continue;
+    if (['MW', 'SMCNOD'].includes(r.name)) continue;
+    const dm = Number(r.distance_modulus);
+    const ra = Number(r.ra);
+    const dec = Number(r.dec);
+    if (!Number.isFinite(dm) || !Number.isFinite(ra) || !Number.isFinite(dec)) continue;
+    const mApp = r.apparent_magnitude_v === '' ? NaN : Number(r.apparent_magnitude_v);
+    recs.push({
+      name: r.name,
+      ra,
+      dec,
+      distMly: dmToMly(dm),
+      mv: mApp - dm,
+      diamArcmin: null,
+      rhArcmin: r.rhalf === '' ? null : Number(r.rhalf),
+      pa: r.position_angle === '' ? null : Number(r.position_angle),
+      ba: r.ellipticity === '' ? null : 1 - Number(r.ellipticity),
+      inc: null,
+      ttype: null,
+      gasRich: Number(r.flux_HI) > 0,
+      group:
+        HOST_GROUP[(r.host || '').toLowerCase()] ??
+        (r.table === 'misc' ? 'Local Volume' : 'Local Volume dwarf'),
+      key: r.key,
+    });
+  }
+  log(`LVDB ${version}: ${recs.length} galaxies`);
+  return recs.map((r) => finishRecord(r, ngc, 'LVDB'));
+}
+
+// ---------------------------------------------------------------------------
+// shared: join OpenNGC structure, fill gaps, produce the app record
+// ---------------------------------------------------------------------------
+
+function finishRecord(r, ngc, source) {
+  const n = ngc?.get(nameKey(r.name)) ?? null;
+  let type = mapHubble(n?.hubble) ?? null;
+  if (!type && r.ttype !== null && r.ttype !== undefined && r.ttype !== '') {
+    const t = Number(r.ttype);
+    if (Number.isFinite(t))
+      type =
+        t <= -4
+          ? 'E'
+          : t < 0
+            ? 'S0'
+            : t >= 9
+              ? 'Irr'
+              : t >= 8
+                ? 'SBm'
+                : `S${'abcd'[Math.min(3, Math.floor(t / 2))]}`;
+  }
+  if (!type) type = r.gasRich ? 'Irr' : Number.isFinite(r.mv) && r.mv < -18 ? 'Sb' : 'dSph';
+  let diamKly;
+  if (n?.majAx) diamKly = arcminToKly(n.majAx, r.distMly);
+  else if (r.diamArcmin) diamKly = arcminToKly(r.diamArcmin, r.distMly);
+  else if (r.rhArcmin)
+    diamKly = arcminToKly(r.rhArcmin * 5, r.distMly); // visible extent ≈ 5 r_h across
+  else if (Number.isFinite(r.mv)) diamKly = sizeFromMag(r.mv);
+  else diamKly = 1;
+  let ba = n?.majAx && n?.minAx ? n.minAx / n.majAx : r.ba;
+  if ((ba === null || !Number.isFinite(ba)) && r.inc !== null && Number.isFinite(r.inc)) {
+    ba = Math.sqrt(Math.cos(r.inc * DEG) ** 2 * (1 - 0.04) + 0.04);
+  }
+  let mv = r.mv;
+  if (!Number.isFinite(mv) && n) {
+    const dm = 5 * Math.log10((r.distMly * 1e6) / LY_PER_PC) - 5;
+    mv = (n.vmag ?? (n.bmag !== null ? n.bmag - 0.7 : NaN)) - dm;
+  }
+  const override = DISPLAY[r.name];
+  const display = override?.[0] ?? n?.common ?? r.name;
+  const aliases = new Set([r.name]);
+  if (n) {
+    aliases.add(n.name.replace(/^(NGC|IC)0*/, '$1 '));
+    if (n.messier) aliases.add(`M${n.messier}`);
+  }
+  aliases.delete(display);
+  return {
+    name: display,
+    ra: r.ra,
+    dec: r.dec,
+    distMly: Math.round(r.distMly * 1e4) / 1e4,
+    type,
+    diamKly: Math.round(diamKly * 100) / 100,
+    pa: n?.pa ?? r.pa ?? 0,
+    ba: Math.round(Math.min(1, Math.max(0.1, ba ?? 1)) * 1000) / 1000,
+    mv: Number.isFinite(mv) ? Math.round(mv * 100) / 100 : -10,
+    wiki: override?.[1] ?? (n?.common ?? r.name).replace(/ /g, '_'),
+    group: r.group ?? 'Local Volume',
+    aliases: [...aliases],
+    source: n ? `${source}+OpenNGC` : source,
+  };
+}
+
+// ---------------------------------------------------------------------------
+
+async function buildObjects(ngc) {
+  return NOTABLE_OBJECTS.map(([name, ra, dec, distLy, kind, sizeLy, color, wiki, aliases]) => {
+    const al = aliases ? aliases.split(',') : [];
+    const n = [name, ...al].map((x) => ngc?.get(nameKey(x))).find(Boolean);
+    return {
+      name,
+      ra: n && Number.isFinite(n.ra) ? n.ra : ra,
+      dec: n && Number.isFinite(n.dec) ? n.dec : dec,
+      distLy,
+      kind,
+      // Physical size from OpenNGC's angular size where available.
+      sizeLy: n?.majAx ? Math.round(2 * distLy * Math.tan((n.majAx / 120) * DEG) * 100) / 100 : sizeLy,
+      color,
+      wiki,
+      aliases: al,
+    };
+  });
+}
 
 export async function buildGalaxies() {
-  const galaxies = G.map(([name, ra, dec, distMly, type, diamKly, pa, ba, mv, wiki, group, aliases]) => ({
-    name,
-    ra,
-    dec,
-    distMly,
-    type,
-    diamKly,
-    pa,
-    ba,
-    mv,
-    wiki,
-    group,
-    aliases: aliases ? aliases.split(',') : [],
-  }));
-  const objects = OBJECTS.map(([name, ra, dec, distLy, kind, sizeLy, color, wiki, aliases]) => ({
-    name,
-    ra,
-    dec,
-    distLy,
-    kind,
-    sizeLy,
-    color,
-    wiki,
-    aliases: aliases ? aliases.split(',') : [],
-  }));
+  const ngc = await loadOpenNgc();
+  let galaxies = await fromVizier(ngc);
+  let source = 'VizieR (McConnachie 2012 + UNGC)';
+  if (!galaxies) {
+    galaxies = await fromLvdb(ngc);
+    source = 'Local Volume Database + OpenNGC';
+  }
+  if (!galaxies) {
+    warn('Galaxies: all sources unreachable — using the hand-transcribed placeholder');
+    galaxies = PLACEHOLDER_GALAXIES.map(
+      ([name, ra, dec, distMly, type, diamKly, pa, ba, mv, wiki, group, aliases]) => ({
+        name,
+        ra,
+        dec,
+        distMly,
+        type,
+        diamKly,
+        pa,
+        ba,
+        mv,
+        wiki,
+        group,
+        aliases: aliases ? aliases.split(',') : [],
+        source: 'placeholder',
+      }),
+    );
+    source = 'placeholder';
+  }
+  // Brightest first (labels and quality tiers favour the head of the list).
+  galaxies.sort((a, b) => a.mv - b.mv);
+  const objects = await buildObjects(ngc);
   await writeOut('data/galaxies.json', JSON.stringify(galaxies));
   await writeOut('data/objects.json', JSON.stringify(objects));
-  log(`galaxies: ${galaxies.length}, notable objects: ${objects.length}`);
+  log(`galaxies: ${galaxies.length} from ${source}; notable objects: ${objects.length}`);
+  return { source, count: galaxies.length };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

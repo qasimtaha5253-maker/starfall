@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Matrix3, Quaternion, Vector3 } from 'three';
 import { MakeTime, Observer, ObserverVector } from 'astronomy-engine';
-import { Universe } from './Universe';
+import { moonPositionFromElements, Universe, type MoonElements } from './Universe';
 import { UniverseCamera } from './camera';
 import { EQJ_TO_ECL, geodeticToEcef } from './frames';
 import { METERS_PER_AU } from './units';
@@ -137,5 +137,85 @@ describe('UniverseCamera anchoring', () => {
     expect(fwdEcl.z).toBe(-1);
     // South ecliptic pole is at galactic b ≈ −29.8°
     expect(lat).toBeCloseTo(-29.8, 0);
+  });
+});
+
+describe('moonPositionFromElements (JPL mean elements)', () => {
+  const base: MoonElements = {
+    frame: 'ecliptic',
+    a: 100_000,
+    e: 0,
+    w: 0,
+    M: 0,
+    i: 0,
+    node: 0,
+    P: 4,
+    Papsis: null,
+    Pnode: null,
+    poleRa: null,
+    poleDec: null,
+  };
+  const I = new Matrix3();
+  const J2000_DAYS = 0;
+
+  it('moves a circular equatorial orbit counter-clockwise', () => {
+    const p0 = moonPositionFromElements(base, J2000_DAYS, I);
+    expect(p0.x).toBeCloseTo(1e8, 0);
+    expect(p0.y).toBeCloseTo(0, 0);
+    const p1 = moonPositionFromElements(base, 1, I); // a quarter period later
+    expect(p1.x).toBeCloseTo(0, 0);
+    expect(p1.y).toBeCloseTo(1e8, 0);
+  });
+
+  it('is at a(1−e) at periapsis and a(1+e) at apoapsis', () => {
+    const el = { ...base, e: 0.3 };
+    expect(moonPositionFromElements(el, 0, I).length()).toBeCloseTo(0.7e8, 0);
+    expect(moonPositionFromElements(el, 2, I).length()).toBeCloseTo(1.3e8, 0);
+  });
+
+  it('tilts the orbit by the inclination about the node', () => {
+    const el = { ...base, i: 90, node: 0 };
+    const p = moonPositionFromElements(el, 1, I);
+    expect(p.z).toBeCloseTo(1e8, 0);
+  });
+
+  it('puts the orbit normal on the Laplace-plane pole', () => {
+    const el: MoonElements = { ...base, frame: 'laplace', poleRa: 317.7, poleDec: 52.9 };
+    const a = moonPositionFromElements(el, 0, I);
+    const b = moonPositionFromElements(el, 1, I);
+    const n = a.clone().cross(b).normalize();
+    const ra = (317.7 * Math.PI) / 180;
+    const dec = (52.9 * Math.PI) / 180;
+    const pole = new Vector3(
+      Math.cos(dec) * Math.cos(ra),
+      Math.cos(dec) * Math.sin(ra),
+      Math.sin(dec),
+    ).applyMatrix3(EQJ_TO_ECL);
+    expect(n.dot(pole)).toBeCloseTo(1, 9);
+  });
+
+  it('uses JPL elements in the Universe when loaded', () => {
+    const u = new Universe();
+    u.moonElements = {
+      phobos: {
+        ...base,
+        frame: 'laplace',
+        a: 9375,
+        e: 0.015,
+        w: 216.3,
+        M: 189.7,
+        i: 1.1,
+        node: 169.2,
+        P: 0.3187,
+        Papsis: 1.1,
+        Pnode: 2.3,
+        poleRa: 317.7,
+        poleDec: 52.9,
+      },
+    };
+    u.update(time);
+    const d = u.get('phobos').position.distanceTo(u.get('mars').position) / 1000;
+    expect(d).toBeGreaterThan(9375 * 0.985 - 1);
+    expect(d).toBeLessThan(9375 * 1.015 + 1);
   });
 });
