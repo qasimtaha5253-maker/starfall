@@ -1,7 +1,31 @@
-import { BoxGeometry, CylinderGeometry, Group, Mesh, MeshBasicMaterial } from 'three';
+import {
+  BoxGeometry,
+  CylinderGeometry,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  Vector3,
+  type WebGLRenderer,
+} from 'three';
 import type { FrameContext } from '../../engine/FrameContext';
 import { Layer } from '../../engine/Layer';
-import { WGS84_A, enuToEcefMatrix, geodeticToEcef, quaternionFromMatrix3 } from '../../engine/frames';
+import {
+  ecefToGeodetic,
+  enuToEcefMatrix,
+  geodeticToEcef,
+  geodeticUp,
+  quaternionFromMatrix3,
+} from '../../engine/frames';
+import { smoothstep } from '../../engine/lod';
+import { EarthTiles, type Attribution } from './EarthTiles';
+
+/** Altitude band (m) over which 3D tiles fade in over the textured globe. */
+export const TILES_FADE_START = 3_000_000;
+export const TILES_FADE_END = 1_200_000;
+
+const _sun = new Vector3();
+const _up = new Vector3();
+const _down = new Vector3();
 
 /**
  * Earth layer: Earth-centred Earth-fixed frame, metres.
@@ -13,14 +37,23 @@ export class EarthLayer extends Layer {
   readonly unitMeters = 1;
   /** Root whose position is (−cameraEcef): children use absolute ECEF coordinates. */
   readonly ecefRoot = new Group();
-  /** Altitude (m above the ellipsoid) at which this layer turns off. */
-  maxAltitude = 3_000_000;
-  /** 0..1 fade used by tiles / globe cross-fade (1 = near ground). */
-  nearness = 1;
+  readonly tiles: EarthTiles;
+  /** 0..1 tiles visibility (1 = near ground). */
+  tilesWeight = 0;
+  /** Terrain height (m above ellipsoid) under the camera, from tiles, if known. */
+  terrainHeight: number | null = null;
+  private terrainTimer = 0;
+  private readonly geo = { lat: 0, lon: 0, height: 0 };
 
-  constructor() {
+  constructor(
+    private readonly renderer: WebGLRenderer,
+    options: { googleKey?: string; imageryUrl?: string; imageryLevels?: number; debugFixture?: boolean },
+  ) {
     super();
     this.scene.add(this.ecefRoot);
+    this.tiles = new EarthTiles(renderer, this.camera, options);
+    this.ecefRoot.add(this.tiles.group);
+    if (options.debugFixture) this.addAtGeodetic(createPrecisionFixture(), 43.6426, -79.3871, 76);
   }
 
   /**
@@ -38,20 +71,56 @@ export class EarthLayer extends Layer {
 
   update(ctx: FrameContext): void {
     const cam = ctx.camera;
-    const altitude = cam.ecef.length() - WGS84_A; // rough; precise altitude is in telemetry
-    this.active = altitude < this.maxAltitude;
-    if (!this.active) return;
+    ecefToGeodetic(cam.ecef, this.geo);
+    const altitude = this.geo.height;
+    this.tilesWeight = 1 - smoothstep(TILES_FADE_END, TILES_FADE_START, altitude);
+    this.active = this.tilesWeight > 0.001;
+    if (!this.active) {
+      this.terrainHeight = null;
+      return;
+    }
     this.ecefRoot.position.copy(cam.ecef).negate();
     this.ecefRoot.updateMatrixWorld(true);
-    const near = Math.max(0.05, Math.min(altitude * 0.05, 1_000));
-    this.syncCamera(ctx, cam.quatEcef, near, 4e7);
+    const near = Math.max(0.3, Math.min(Math.max(altitude, 1) * 0.02, 2_000));
+    this.syncCamera(ctx, cam.quatEcef, near, 3e7);
+
+    const earth = ctx.universe.get('earth');
+    _sun.copy(earth.position).negate().normalize().applyMatrix3(earth.inverseRotation);
+    geodeticUp(cam.ecef, _up);
+    this.tiles.setErrorTarget(ctx.quality.tilesErrorTarget);
+    this.tiles.update(this.renderer, this.camera, cam.ecef, _up, altitude, _sun, this.tilesWeight);
+
+    // Terrain height under the camera (≈ 5 Hz) for the soft ground collision.
+    this.terrainTimer -= ctx.dt;
+    if (altitude >= 20_000) {
+      this.terrainHeight = null;
+    } else if (this.terrainTimer <= 0) {
+      this.terrainTimer = 0.2;
+      const d = this.tiles.raycast(_down.copy(_up).negate());
+      this.terrainHeight = d >= 0 ? altitude - d : null;
+    }
+  }
+
+  /** Distance along an ECEF direction from the camera to the first tile hit, or -1. */
+  raycastFromCamera(dirEcef: Vector3): number {
+    if (!this.active || !this.tiles.hasVisibleTiles) return -1;
+    return this.tiles.raycast(dirEcef);
+  }
+
+  attribution(): Attribution | null {
+    return this.active ? this.tiles.attribution() : null;
+  }
+
+  override dispose(): void {
+    super.dispose();
+    this.tiles.dispose();
   }
 }
 
 /**
  * Precision test fixture: a 553 m CN-Tower-sized pillar and 1 m cubes at its
  * base. If these stay rock-steady at street level, the floating-origin chain
- * works. Removed from the scene once real 3D tiles are present.
+ * works. Enabled with `?debug`.
  */
 export function createPrecisionFixture(): Group {
   const g = new Group();

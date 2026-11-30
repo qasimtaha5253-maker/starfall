@@ -20,4 +20,9 @@ export interface FrameContext {
   pixelsPerRadian: number;
   pixelRatio: number;
   quality: QualitySettings;
+  /**
+   * 0..1 brightness of the daytime sky around the camera (0 in space or at
+   * night). Point sources fade as it rises, like stars in daylight.
+   */
+  skyBrightness: number;
 }

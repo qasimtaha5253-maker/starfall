@@ -129,7 +129,7 @@ src/
       ESLint/Prettier, Vitest, PLAN.md, `.env.example`, GitHub Actions CI.
 - [x] **1. Engine core** — frames + float64 math with tests, layered multi-pass
       renderer, floating origin, orbit camera with distance-scaled zoom.
-- [ ] **2. Earth** — globe (atmosphere, day/night, city lights, clouds), Google 3D
+- [x] **2. Earth** — globe (atmosphere, day/night, city lights, clouds), Google 3D
       Tiles near the surface with cross-fade + attribution, zoom-to-cursor.
 - [ ] **3. Solar System** — Sun + bloom, planets, moons, rings, orbit lines, real
       positions.
@@ -166,5 +166,21 @@ src/
   fixed. Zoom-out rises radially from the body the zoom started on and relaxes
   the view toward it, so one long zoom frames street → Earth → Solar System →
   Galaxy → Local Group (Powers-of-Ten style) and zooming back in returns.
+- **Phase 2 notes.**
+  - The Earth globe lives in the Solar-System layer (km) and is always drawn;
+    3D tiles live in the Earth layer (m) and are drawn on top with a dithered
+    (screen-door) cross-fade between 3 000 km and 1 200 km altitude, so there is
+    no transparency sorting and no pop. Clouds fade out as tiles take over.
+  - Atmosphere: single-scattering Rayleigh/Mie ray march on a back-faced shell
+    (works from space and from the ground). Tile materials are patched with a
+    matching analytic aerial perspective, night darkening and sunset tint.
+  - Fallback without `VITE_GOOGLE_MAPS_API_KEY`: `GeneratedSurfacePlugin` +
+    `XYZTilesOverlay` drape EOX Sentinel-2 cloudless 2016 (CC BY 4.0) on the
+    WGS84 ellipsoid; override with `VITE_IMAGERY_URL` / `VITE_IMAGERY_LEVELS`.
+    A dev notice is shown. Neither Google nor EOX is reachable from the build
+    container, so the tile path was verified with a locally generated Web
+    Mercator pyramid (gitignored `public/dev-tiles`).
+  - **Google logo:** Google's policy requires the official logo asset. Drop it at
+    `public/attribution/google-logo.svg`; until then a text wordmark is shown.
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).

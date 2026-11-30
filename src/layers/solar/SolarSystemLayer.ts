@@ -9,6 +9,8 @@ import { METERS_PER_AU, METERS_PER_KM, METERS_PER_LY } from '../../engine/units'
 import { createEllipsoidGeometry } from '../shared/ellipsoid';
 import { PointSprites } from '../shared/PointSprites';
 import { createBodyMaterial } from './bodyMaterial';
+import { EarthGlobe } from './EarthGlobe';
+import { loadTexture } from '../../data/assets';
 
 const GAS_GIANT_BANDS: Partial<Record<BodyId, number>> = { jupiter: 14, saturn: 10, uranus: 4, neptune: 6 };
 
@@ -42,8 +44,10 @@ export class SolarSystemLayer extends Layer {
   private readonly impostors: PointSprites;
   /** Optional hook so specialised layers (Earth globe) can replace a body's visuals. */
   readonly customBodies = new Set<BodyId>();
+  readonly earthGlobe: EarthGlobe;
+  private readonly sunDirTmp = new Vector3();
 
-  constructor(ctxBodies: readonly BodyState[], segments = 128) {
+  constructor(ctxBodies: readonly BodyState[], segments = 128, atmosphereSteps = 12) {
     super();
     this.impostors = new PointSprites(ctxBodies.length);
     this.scene.add(this.impostors.points);
@@ -76,6 +80,18 @@ export class SolarSystemLayer extends Layer {
       this.bodies.push(r);
       this.byId.set(def.id, r);
     }
+    // Specialised Earth
+    this.earthGlobe = new EarthGlobe(segments * 1.5, atmosphereSteps);
+    this.byId.get('earth')!.group.add(this.earthGlobe.group);
+    this.customBodies.add('earth');
+    // Moon texture
+    const moon = this.byId.get('moon')!;
+    loadTexture('moon/moon.jpg')
+      .then((t) => {
+        moon.material.uniforms.uMap.value = t;
+        moon.material.uniforms.uHasMap.value = 1;
+      })
+      .catch(() => undefined);
   }
 
   update(ctx: FrameContext): void {
@@ -108,6 +124,18 @@ export class SolarSystemLayer extends Layer {
       b.group.quaternion.copy(s.quaternion);
       const custom = this.customBodies.has(s.id);
       b.mesh.visible = !custom && w.mesh > 0.001;
+      if (s.id === 'earth') {
+        this.earthGlobe.group.visible = w.mesh > 0.001;
+        if (this.earthGlobe.group.visible) {
+          this.sunDirTmp.copy(s.position).negate().normalize();
+          this.earthGlobe.update(
+            _rel.clone().multiplyScalar(1 / METERS_PER_KM),
+            this.sunDirTmp,
+            s.inverseRotation,
+            w.mesh,
+          );
+        }
+      }
       if (b.mesh.visible) {
         const u = b.material.uniforms;
         u.uSunPos.value.copy(_sunRel).multiplyScalar(-1 / METERS_PER_KM);
@@ -158,6 +186,7 @@ export class SolarSystemLayer extends Layer {
 
   override dispose(): void {
     super.dispose();
+    this.earthGlobe.dispose();
     this.impostors.dispose();
   }
 }

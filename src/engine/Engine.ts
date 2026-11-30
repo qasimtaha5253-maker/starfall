@@ -10,11 +10,13 @@ import { ecefToGeodetic, enuToEcefMatrix, geodeticToEcef } from './frames';
 import { SolarSystemLayer } from '../layers/solar/SolarSystemLayer';
 import { StarsLayer } from '../layers/stars/StarsLayer';
 import { ExtragalacticLayer } from '../layers/extragalactic/ExtragalacticLayer';
-import { EarthLayer, createPrecisionFixture } from '../layers/earth/EarthLayer';
+import { EarthLayer } from '../layers/earth/EarthLayer';
 import { InputManager } from '../nav/InputManager';
 import { NavWorld } from '../nav/NavWorld';
 import { OrbitController } from '../nav/OrbitController';
 import type { Layer } from './Layer';
+import { PostFX } from './PostFX';
+import { setMaxAnisotropy } from '../data/assets';
 
 const TELEMETRY_INTERVAL = 0.1; // s
 
@@ -35,6 +37,7 @@ export class Engine {
   readonly universe = new Universe();
   readonly camera = new UniverseCamera();
   readonly layered: LayeredRenderer;
+  readonly postfx: PostFX;
   readonly input: InputManager;
   readonly nav: NavWorld;
   readonly orbit: OrbitController;
@@ -67,23 +70,49 @@ export class Engine {
     this.renderer.setClearColor(0x000000, 1);
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = NoToneMapping;
+    setMaxAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
 
     this.universe.update(this.clock.astro);
 
     // Layers, far → near
     this.extragalacticLayer = new ExtragalacticLayer();
     this.starsLayer = new StarsLayer();
-    this.solarLayer = new SolarSystemLayer(this.universe.bodies, this.quality.sphereSegments);
-    this.earthLayer = new EarthLayer();
-    this.earthLayer.addAtGeodetic(createPrecisionFixture(), 43.6426, -79.3871, 76);
+    this.solarLayer = new SolarSystemLayer(
+      this.universe.bodies,
+      this.quality.sphereSegments,
+      this.quality.atmosphereSteps,
+    );
+    this.earthLayer = new EarthLayer(this.renderer, {
+      googleKey: import.meta.env.VITE_GOOGLE_MAPS_API_KEY,
+      imageryUrl: import.meta.env.VITE_IMAGERY_URL,
+      imageryLevels: Number(import.meta.env.VITE_IMAGERY_LEVELS) || undefined,
+      debugFixture: new URLSearchParams(location.search).has('debug'),
+    });
     this.layered = new LayeredRenderer(this.renderer);
     for (const l of this.layers) this.layered.add(l);
+    this.postfx = new PostFX(this.renderer, this.layered, this.quality);
 
     // Navigation
     this.nav = new NavWorld(this.universe, this.camera);
     this.orbit = new OrbitController(this.nav);
     this.input = new InputManager(canvas);
     this.input.handler = this.orbit;
+    // 3D tiles take part in picking (zoom-to-cursor onto buildings and terrain).
+    this.nav.extraPickers.push((origin, dir) => {
+      if (origin.distanceToSquared(this.camera.position) > 1e-6) return null;
+      const earth = this.universe.get('earth');
+      const toEcef = this.camera.bodyRotationInAnchor(this.universe, earth).transpose();
+      const d = this.earthLayer.raycastFromCamera(dir.clone().applyMatrix3(toEcef));
+      if (d < 0) return null;
+      return { body: earth, point: origin.clone().addScaledVector(dir, d), distance: d };
+    });
+    useStore
+      .getState()
+      .setDevNotice(
+        this.earthLayer.tiles.source === 'google'
+          ? null
+          : 'No Google Maps API key: showing Sentinel-2 imagery instead of photorealistic 3D tiles.',
+      );
 
     this.setInitialView();
     this.resize();
@@ -151,6 +180,7 @@ export class Engine {
     this.pixelRatio = Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(this.width, this.height, false);
+    this.postfx.setSize(this.width, this.height);
     this.nav.width = this.width;
     this.nav.height = this.height;
   };
@@ -171,7 +201,23 @@ export class Engine {
       pixelsPerRadian: h / 2 / Math.tan(fovRad / 2),
       pixelRatio: this.pixelRatio,
       quality: this.quality,
+      skyBrightness: this.skyBrightness(),
     };
+  }
+
+  /** Daylight sky factor from the camera's altitude and the Sun's elevation. */
+  private skyBrightness(): number {
+    const earth = this.universe.get('earth');
+    const rel = this.camera.relativeTo(this.universe, earth, new Vector3());
+    const alt = rel.length() - earth.radius;
+    if (alt > 120_000) return 0;
+    const up = rel.clone().normalize();
+    const sunDir = earth.position.clone().negate().normalize();
+    const elev = up.dot(sunDir);
+    const t = (x: number, a: number, b: number) => Math.min(1, Math.max(0, (x - a) / (b - a)));
+    const day = t(elev, -0.18, 0.05);
+    const air = 1 - t(alt, 15_000, 90_000);
+    return day * day * (3 - 2 * day) * air;
   }
 
   private tick = (now: number): void => {
@@ -183,6 +229,7 @@ export class Engine {
     this.universe.update(this.clock.astro);
 
     // 2. navigation (anchor frame)
+    this.nav.terrainHeight = this.earthLayer.terrainHeight;
     this.orbit.update(dt, this.input.keys);
 
     // 3. re-anchor if needed (preserves absolute pose)
@@ -192,8 +239,11 @@ export class Engine {
 
     // 4. layers
     const ctx = this.frameContext(dt);
+    this.solarLayer.earthGlobe.cloudOpacity = this.earthLayer.tiles.hasVisibleTiles
+      ? 1 - this.earthLayer.tilesWeight
+      : 1;
     for (const l of this.layers) l.update(ctx);
-    this.layered.render(null);
+    this.postfx.render(dt);
 
     // 5. telemetry
     this.measureSpeed(dt);
@@ -259,5 +309,6 @@ export class Engine {
       layers: this.layered.drawnLayers,
       simTime: this.clock.ms,
     });
+    useStore.getState().setAttribution(this.earthLayer.attribution());
   }
 }

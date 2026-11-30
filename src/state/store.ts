@@ -23,9 +23,21 @@ export interface Telemetry {
   simTime: number;
 }
 
+export interface TilesAttribution {
+  source: 'google' | 'imagery';
+  logo: boolean;
+  text: string;
+}
+
 export interface StarfallState {
   telemetry: Telemetry;
   setTelemetry: (t: Telemetry) => void;
+  /** Data attribution for whatever map tiles are on screen (null when none). */
+  attribution: TilesAttribution | null;
+  setAttribution: (a: TilesAttribution | null) => void;
+  /** Developer notice (e.g. missing API key). */
+  devNotice: string | null;
+  setDevNotice: (n: string | null) => void;
 }
 
 export const useStore = create<StarfallState>()((set) => ({
@@ -45,4 +57,9 @@ export const useStore = create<StarfallState>()((set) => ({
     simTime: Date.now(),
   },
   setTelemetry: (telemetry) => set({ telemetry }),
+  attribution: null,
+  setAttribution: (a) =>
+    set((s) => (s.attribution?.text === a?.text && s.attribution?.logo === a?.logo ? s : { attribution: a })),
+  devNotice: null,
+  setDevNotice: (devNotice) => set({ devNotice }),
 }));

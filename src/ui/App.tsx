@@ -1,5 +1,6 @@
 import { useStore } from '../state/store';
 import { formatDistanceString, formatSpeedString } from '../engine/units';
+import { Attribution, DevNotice } from './Attribution';
 
 /** Minimal Phase-1 readout; the full sci-fi HUD arrives in Phase 8. */
 export function App() {
@@ -7,6 +8,8 @@ export function App() {
   return (
     <div className="hud">
       <div className="hud-logo">STARFALL</div>
+      <DevNotice />
+      <Attribution />
       <div className="hud-debug mono">
         <div>ALT {formatDistanceString(t.altitude)}</div>
         <div>SPD {formatSpeedString(t.speed)}</div>

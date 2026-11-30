@@ -120,7 +120,7 @@ export class StarsLayer extends Layer {
     this.points.position.copy(_offset);
     const u = this.material.uniforms;
     u.uPixelRatio.value = ctx.pixelRatio;
-    u.uFade.value = this.fade;
+    u.uFade.value = this.fade * (1 - 0.985 * ctx.skyBrightness);
     this.syncCamera(ctx, cam.quatGal, 1e-9, 1e6);
   }
 }

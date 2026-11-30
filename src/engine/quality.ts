@@ -11,6 +11,8 @@ export interface QualitySettings {
   starFraction: number;
   /** Sphere tessellation for planets. */
   sphereSegments: number;
+  /** Atmosphere ray-march samples. */
+  atmosphereSteps: number;
 }
 
 export const QUALITY_PRESETS: Record<QualityTier, QualitySettings> = {
@@ -21,6 +23,7 @@ export const QUALITY_PRESETS: Record<QualityTier, QualitySettings> = {
     bloom: false,
     starFraction: 0.35,
     sphereSegments: 64,
+    atmosphereSteps: 6,
   },
   medium: {
     tier: 'medium',
@@ -29,6 +32,7 @@ export const QUALITY_PRESETS: Record<QualityTier, QualitySettings> = {
     bloom: true,
     starFraction: 0.7,
     sphereSegments: 128,
+    atmosphereSteps: 9,
   },
   high: {
     tier: 'high',
@@ -37,5 +41,6 @@ export const QUALITY_PRESETS: Record<QualityTier, QualitySettings> = {
     bloom: true,
     starFraction: 1,
     sphereSegments: 192,
+    atmosphereSteps: 12,
   },
 };
