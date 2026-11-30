@@ -303,7 +303,8 @@ export class EarthGlobe {
 
     this.surface = new Mesh(createEllipsoidGeometry(A_KM, B_KM, segments, segments / 2), this.surfaceMat);
     this.clouds = new Mesh(
-      createEllipsoidGeometry(A_KM + CLOUD_HEIGHT_KM, B_KM + CLOUD_HEIGHT_KM, segments / 2, segments / 4),
+      // Same tessellation as the surface: a coarser shell sags below it between vertices.
+      createEllipsoidGeometry(A_KM + CLOUD_HEIGHT_KM, B_KM + CLOUD_HEIGHT_KM, segments, segments / 2),
       this.cloudMat,
     );
     const ar = ATMOSPHERE_RADIUS_KM;
