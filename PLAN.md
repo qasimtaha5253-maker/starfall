@@ -136,7 +136,7 @@ src/
 - [x] **4. Stars** — HYG pipeline, worker binary loader, point sprites, labels.
 - [x] **5. Galaxy & beyond** — Milky Way backdrop + exterior model, Local Group,
       transitions. Acceptance test: CN Tower → Local Group → back.
-- [ ] **6. Navigation** — fly-to, free-flight (desktop + mobile), collision, cancel.
+- [x] **6. Navigation** — fly-to, free-flight (desktop + mobile), collision, cancel.
 - [ ] **7. Features** — search, info panels + Wikipedia, bookmarks, deep links.
 - [ ] **8. HUD, audio, tours** — full HUD, ambience, 4 tours, cinematic mode, intro.
 - [ ] **9. Polish & ship** — quality tiers, PWA, reduced motion, credits, README,
@@ -220,5 +220,16 @@ src/
     every scale rendered with no popping between layers (contact sheet reviewed).
   - Labels never capture pointer input (they were swallowing wheel events at the
     screen centre); taps are hit-tested against label boxes instead.
+- **Phase 6 notes.** Fly-to uses the van Wijk & Nuij optimal path with a
+  closed-form, cancellation-free "remaining distance" so a street → Andromeda →
+  street flight stays metre-precise at both ends; the start is attached to the
+  body being left (co-rotating if Earth-fixed) and the end to the target, so
+  moving planets and the spinning Earth are tracked during the flight. Duration
+  ∝ path length S (log-scale), clamped 2.2–14 s; reduced motion ≤ 2 s. Any input
+  cancels. Targets are string ids (`body:`, `star:`, `galaxy:`, `object:`,
+  `place:lat,lon,alt,heading,pitch;Name`) resolved by `TargetRegistry` — shared
+  by search, info panels, deep links and tours. Free-flight speed = throttle ×
+  altitude (0.02–20 altitudes/s, Shift ×10) with soft collision; mobile gets a
+  joystick, thrusters and a throttle slider; desktop uses pointer lock.
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).

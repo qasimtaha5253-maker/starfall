@@ -17,6 +17,9 @@ import { EarthLayer } from '../layers/earth/EarthLayer';
 import { InputManager } from '../nav/InputManager';
 import { NavWorld } from '../nav/NavWorld';
 import { OrbitController } from '../nav/OrbitController';
+import { FlyTo } from '../nav/FlyTo';
+import { FreeFlight } from '../nav/FreeFlight';
+import { TargetRegistry, placeSpec, type Target } from '../nav/targets';
 import type { Layer } from './Layer';
 import type { BodyId } from '../data/bodies';
 import { LabelOverlay, type LabelCandidate, type LabelKind } from '../ui/labels/LabelOverlay';
@@ -27,6 +30,8 @@ import { PostFX } from './PostFX';
 import { setMaxAnisotropy } from '../data/assets';
 
 const TELEMETRY_INTERVAL = 0.1; // s
+
+export type NavMode = 'orbit' | 'free' | 'tour';
 
 /** Quality tier from `?quality=low|medium|high`, else a simple device heuristic. */
 function initialTier(): QualityTier {
@@ -59,6 +64,12 @@ export class Engine {
   readonly input: InputManager;
   readonly nav: NavWorld;
   readonly orbit: OrbitController;
+  readonly flight: FlyTo;
+  readonly free: FreeFlight;
+  readonly targets: TargetRegistry;
+  mode: NavMode = 'orbit';
+  /** Called when a flight is cancelled by user input (tours listen to this). */
+  onUserInterrupt: (() => void) | null = null;
   quality: QualitySettings = QUALITY_PRESETS[initialTier()];
 
   readonly earthLayer: EarthLayer;
@@ -125,6 +136,42 @@ export class Engine {
     this.orbit = new OrbitController(this.nav);
     this.input = new InputManager(canvas);
     this.input.handler = this.orbit;
+    this.flight = new FlyTo(this.nav, this.camera);
+    this.free = new FreeFlight(this.nav, this.orbit);
+    this.free.onThrottleChange = (t) => useStore.getState().setThrottle(t);
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const engine = this;
+    this.targets = new TargetRegistry({
+      universe: this.universe,
+      get stars() {
+        return engine.stars;
+      },
+      get galaxies() {
+        return engine.extragalacticLayer?.galaxies ?? [];
+      },
+      get objects() {
+        return engine.galaxyLayer?.objects ?? [];
+      },
+    });
+    // Any user input cancels a flight cleanly (the camera stays where it is).
+    this.input.onAnyInput = () => {
+      if (this.flight.active) {
+        this.flight.cancel();
+        this.onUserInterrupt?.();
+        useStore.getState().setFlying(null);
+      }
+    };
+    this.input.onMouseMove = (dx, dy) => this.free.look(dx, dy);
+    this.input.onKeyDown = (e) => this.onKey(e);
+    canvas.addEventListener('click', () => {
+      if (
+        this.mode === 'free' &&
+        matchMedia('(pointer: fine)').matches &&
+        document.pointerLockElement !== canvas
+      ) {
+        void canvas.requestPointerLock?.();
+      }
+    });
     // 3D tiles take part in picking (zoom-to-cursor onto buildings and terrain).
     this.nav.extraPickers.push((origin, dir) => {
       if (origin.distanceToSquared(this.camera.position) > 1e-6) return null;
@@ -144,10 +191,8 @@ export class Engine {
 
     this.labels = new LabelOverlay(document.getElementById('labels-root') ?? document.body);
     // Taps select labelled objects (labels themselves never capture input).
-    this.orbit.tapHandler = (x, y) => {
-      const id = this.labels.hitTest(x, y);
-      if (id) this.select(id);
-    };
+    this.orbit.tapHandler = (x, y) => this.handleTap(x, y, false);
+    this.orbit.doubleTapHandler = (x, y) => this.handleTap(x, y, true);
 
     this.setInitialView();
     void this.loadCatalogs();
@@ -327,7 +372,13 @@ export class Engine {
 
     // 2. navigation (anchor frame)
     this.nav.terrainHeight = this.earthLayer.terrainHeight;
-    this.orbit.update(dt, this.input.keys);
+    if (this.flight.active) {
+      this.flight.update(dt);
+    } else if (this.mode === 'free') {
+      this.free.update(dt, this.input.keys);
+    } else {
+      this.orbit.update(dt, this.input.keys);
+    }
 
     // 3. re-anchor if needed (preserves absolute pose)
     const anchor = this.camera.chooseAnchor(this.universe);
@@ -355,10 +406,86 @@ export class Engine {
     }
   };
 
-  /** Selects an object by label id (info panel in Phase 7). */
+  /** Selects an object by id (opens the info panel). */
   select(id: string | null): void {
     this.labels.selectedId = id;
     useStore.getState().setSelection(id);
+  }
+
+  /** Starts a cinematic flight to a target id or target. Returns false if unknown. */
+  flyTo(idOrTarget: string | Target, opts: { duration?: number; onArrive?: () => void } = {}): boolean {
+    const target = typeof idOrTarget === 'string' ? this.targets.resolve(idOrTarget) : idOrTarget;
+    if (!target) return false;
+    if (this.mode === 'free') this.setMode('orbit');
+    this.orbit.stop();
+    this.free.stop();
+    this.flight.start(target, {
+      ...opts,
+      onArrive: () => {
+        useStore.getState().setFlying(null);
+        opts.onArrive?.();
+      },
+    });
+    useStore.getState().setFlying(target.name);
+    return true;
+  }
+
+  cancelFlight(): void {
+    this.flight.cancel();
+    useStore.getState().setFlying(null);
+  }
+
+  setMode(mode: NavMode): void {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    this.orbit.stop();
+    this.free.stop();
+    this.free.enabled = mode === 'free';
+    this.input.handler = mode === 'free' ? this.free : this.orbit;
+    if (mode !== 'free' && document.pointerLockElement) document.exitPointerLock();
+    useStore.getState().setMode(mode);
+  }
+
+  /** Tap: select + fly to labelled objects/bodies; double-tap on Earth flies closer to that spot. */
+  private handleTap(x: number, y: number, double: boolean): void {
+    const labelId = this.labels.hitTest(x, y);
+    if (labelId) {
+      this.select(labelId);
+      this.flyTo(labelId);
+      return;
+    }
+    const hit = this.nav.pickScreen(x, y);
+    if (!hit) {
+      if (!double) this.select(null);
+      return;
+    }
+    if (hit.body.id === 'earth') {
+      const toEcef = this.camera.bodyRotationInAnchor(this.universe, hit.body).transpose();
+      const centre = this.camera.bodyInAnchor(this.universe, hit.body, new Vector3());
+      const ecef = hit.point.clone().sub(centre).applyMatrix3(toEcef);
+      const g = ecefToGeodetic(ecef);
+      if (double) {
+        const alt = Math.max(this.nav.altitudeAbove(hit.body) / 5, 400);
+        this.flyTo(
+          `place:${placeSpec({ lat: g.lat, lon: g.lon, alt, heading: 0, pitch: alt > 50_000 ? -90 : -45 })}`,
+        );
+      } else {
+        this.select(`place:${placeSpec({ lat: g.lat, lon: g.lon, alt: 1500 })}`);
+      }
+      return;
+    }
+    // Other bodies: select, and fly on tap
+    this.select(`body:${hit.body.id}`);
+    this.flyTo(`body:${hit.body.id}`);
+  }
+
+  private onKey(e: KeyboardEvent): void {
+    if (e.code === 'KeyF' && !e.metaKey && !e.ctrlKey) this.setMode(this.mode === 'free' ? 'orbit' : 'free');
+    else if (e.code === 'Escape') {
+      if (this.flight.active) this.cancelFlight();
+      else if (this.mode === 'free') this.setMode('orbit');
+      else this.select(null);
+    }
   }
 
   private candidate(i: number): LabelCandidate {
@@ -482,6 +609,7 @@ export class Engine {
     if (this.prevRelBody === nearest.body.id && dt > 0) {
       const v = rel.distanceTo(this.prevRel) / dt;
       this.speed = this.speed * 0.8 + v * 0.2;
+      if (!Number.isFinite(this.speed)) this.speed = 0;
     }
     this.prevRel.copy(rel);
     this.prevRelBody = nearest.body.id;

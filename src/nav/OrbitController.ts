@@ -55,6 +55,7 @@ export class OrbitController implements GestureHandler {
   reducedMotion = false;
   /** Tap callback (selection / fly-to are handled by the engine). */
   tapHandler: ((x: number, y: number) => void) | null = null;
+  doubleTapHandler: ((x: number, y: number) => void) | null = null;
 
   constructor(private readonly world: NavWorld) {}
 
@@ -140,6 +141,10 @@ export class OrbitController implements GestureHandler {
 
   onTap(x: number, y: number): void {
     this.tapHandler?.(x, y);
+  }
+
+  onDoubleTap(x: number, y: number): void {
+    this.doubleTapHandler?.(x, y);
   }
 
   // ----------------------------------------------------------------- update

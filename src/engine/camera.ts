@@ -145,6 +145,18 @@ export class UniverseCamera {
     this.anchor = { ...anchor };
   }
 
+  /**
+   * Sets the absolute pose from heliocentric ecliptic coordinates (float64),
+   * keeping the current anchor (re-anchoring happens separately).
+   */
+  setHelioPose(universe: Universe, posHelio: Vector3, quatEcl: Quaternion): void {
+    const rot = this.anchorRotation(universe, this.anchor, _m);
+    const inv = _q.copy(quaternionFromMatrix3(rot)).invert();
+    const rotT = rot.transpose();
+    this.position.copy(posHelio).sub(universe.get(this.anchor.body).position).applyMatrix3(rotT);
+    this.quaternion.copy(inv).multiply(quatEcl).normalize();
+  }
+
   /** Chooses the most local anchor for the camera's current position. */
   chooseAnchor(universe: Universe): Anchor {
     let best: { body: BodyState; zone: number } | null = null;
