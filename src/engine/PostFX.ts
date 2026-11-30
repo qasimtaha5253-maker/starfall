@@ -39,7 +39,7 @@ export class PostFX {
   constructor(renderer: WebGLRenderer, layered: LayeredRenderer, quality: QualitySettings) {
     this.composer = new EffectComposer(renderer, {
       frameBufferType: HalfFloatType,
-      multisampling: quality.tier === 'low' ? 0 : 4,
+      multisampling: quality.msaa,
     });
     this.composer.addPass(new LayeredRenderPass(layered));
     this.bloom = new BloomEffect({
@@ -50,13 +50,15 @@ export class PostFX {
       radius: 0.72,
       levels: 8,
     });
-    this.toneMapping = new ToneMappingEffect({ mode: ToneMappingMode.AGX });
+    // Khronos PBR Neutral keeps display-referred photo colours (3D tiles) intact
+    // below ~0.8 while still compressing HDR highlights (Sun, stars).
+    this.toneMapping = new ToneMappingEffect({ mode: ToneMappingMode.NEUTRAL });
     this.applyQuality(quality);
   }
 
   /** Rebuilds the effect chain (the last pass added is the one drawn to screen). */
   applyQuality(q: QualitySettings): void {
-    this.composer.multisampling = q.tier === 'low' ? 0 : 4;
+    this.composer.multisampling = q.msaa;
     if (this.bloomEnabled === q.bloom) return;
     this.bloomEnabled = q.bloom;
     if (this.effectPass) {
@@ -68,6 +70,15 @@ export class PostFX {
       ? new EffectPass(this.dummyCam, this.bloom, this.toneMapping)
       : new EffectPass(this.dummyCam, this.toneMapping);
     this.composer.addPass(this.effectPass);
+  }
+
+  /**
+   * Bloom follows the scene: in a bright daytime sky only the Sun should bloom,
+   * otherwise the sky's glow bleeds over the ground like haze.
+   */
+  setSkyBrightness(sky: number): void {
+    this.bloom.luminanceMaterial.threshold = 0.9 + 3.5 * sky;
+    this.bloom.intensity = 1.1 * (1 - 0.55 * sky);
   }
 
   setSize(width: number, height: number): void {

@@ -231,5 +231,19 @@ src/
   by search, info panels, deep links and tours. Free-flight speed = throttle ×
   altitude (0.02–20 altitudes/s, Shift ×10) with soft collision; mobile gets a
   joystick, thrusters and a throttle slider; desktop uses pointer lock.
+- **Street-level fixes (post-Phase 6, from production feedback).**
+  - Labels are hidden when below the horizon or behind any resolved body
+    (ellipsoid ray test; Earth inflated to the local terrain height) and space
+    labels fade out as the daytime sky brightens (Sun and Moon stay).
+  - Haze: tone mapping switched from AgX to Khronos PBR Neutral (keeps photo
+    colours), bloom threshold rises with sky brightness, and the extra aerial
+    perspective on tiles scales with altitude (≈12 % at street level, full from
+    ~400 km) and with view distance (nothing within ~2 km).
+  - Performance: inside the atmosphere the sky is ray-marched into a 256×128
+    horizon-weighted LUT once per frame instead of per pixel; sun attenuation
+    on the globe is per-vertex; stars/galaxy/extragalactic layers skip in a
+    bright sky or when only ground is in view; DPR caps 1 / 1.25 / 1.5, MSAA 2,
+    tile error target in CSS px × DPR; a dynamic-resolution governor holds
+    ~60 fps; terrain probes only after movement.
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).

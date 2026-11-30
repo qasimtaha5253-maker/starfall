@@ -43,6 +43,8 @@ export class EarthLayer extends Layer {
   /** Terrain height (m above ellipsoid) under the camera, from tiles, if known. */
   terrainHeight: number | null = null;
   private terrainTimer = 0;
+  private readonly lastTerrainProbe = new Vector3(Infinity, 0, 0);
+  private sinceProbe = 0;
   private readonly geo = { lat: 0, lon: 0, height: 0 };
 
   constructor(
@@ -87,15 +89,26 @@ export class EarthLayer extends Layer {
     const earth = ctx.universe.get('earth');
     _sun.copy(earth.position).negate().normalize().applyMatrix3(earth.inverseRotation);
     geodeticUp(cam.ecef, _up);
-    this.tiles.setErrorTarget(ctx.quality.tilesErrorTarget);
+    // Error target is specified in CSS px; tiles measure device px.
+    this.tiles.setErrorTarget(ctx.quality.tilesErrorTarget * ctx.pixelRatio);
     this.tiles.update(this.renderer, this.camera, cam.ecef, _up, altitude, _sun, this.tilesWeight);
 
     // Terrain height under the camera (≈ 5 Hz) for the soft ground collision.
     this.terrainTimer -= ctx.dt;
+    this.sinceProbe += ctx.dt;
     if (altitude >= 20_000) {
       this.terrainHeight = null;
-    } else if (this.terrainTimer <= 0) {
-      this.terrainTimer = 0.2;
+    } else if (
+      this.terrainTimer <= 0 &&
+      (this.terrainHeight === null ||
+        this.sinceProbe > 2 ||
+        cam.ecef.distanceToSquared(this.lastTerrainProbe) > 0.25)
+    ) {
+      // Re-probe after moving ≥ 0.5 m, while unknown, or every 2 s as tiles refine
+      // (ray casts against tiles are CPU work).
+      this.terrainTimer = 0.25;
+      this.sinceProbe = 0;
+      this.lastTerrainProbe.copy(cam.ecef);
       const d = this.tiles.raycast(_down.copy(_up).negate());
       this.terrainHeight = d >= 0 ? altitude - d : null;
     }
