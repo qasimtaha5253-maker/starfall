@@ -52,9 +52,9 @@ export function pointSpriteForMagnitude(
   minSizePx = 2.2,
 ): { size: number; alpha: number; intensity: number } {
   const flux = 10 ** (-0.4 * (mag - limitMag));
-  if (flux < 1) return { size: minSizePx, alpha: flux, intensity: 1 };
-  const size = minSizePx * Math.min(Math.pow(flux, 0.18), 12);
-  const intensity = Math.min(1 + Math.log10(flux) * 0.6, 8);
+  if (flux < 1) return { size: minSizePx, alpha: Math.pow(flux, 1.35), intensity: 1 };
+  const size = minSizePx * Math.min(Math.pow(flux, 0.22), 14);
+  const intensity = Math.min(1 + Math.log10(flux) * 0.9, 10);
   return { size, alpha: 1, intensity };
 }
 

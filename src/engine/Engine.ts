@@ -8,7 +8,8 @@ import { SimClock } from './time';
 import { Universe } from './Universe';
 import { ecefToGeodetic, enuToEcefMatrix, geodeticToEcef } from './frames';
 import { SolarSystemLayer } from '../layers/solar/SolarSystemLayer';
-import { StarsLayer } from '../layers/stars/StarsLayer';
+import { StarsLayer, proceduralStars } from '../layers/stars/StarsLayer';
+import { loadStarCatalog, type StarCatalog } from '../data/stars';
 import { ExtragalacticLayer } from '../layers/extragalactic/ExtragalacticLayer';
 import { EarthLayer } from '../layers/earth/EarthLayer';
 import { InputManager } from '../nav/InputManager';
@@ -16,6 +17,10 @@ import { NavWorld } from '../nav/NavWorld';
 import { OrbitController } from '../nav/OrbitController';
 import type { Layer } from './Layer';
 import type { BodyId } from '../data/bodies';
+import { LabelOverlay, type LabelCandidate, type LabelKind } from '../ui/labels/LabelOverlay';
+import { GAL_TO_ECL, SUN_GALACTIC_LY } from './frames';
+import { apparentMagnitude } from './photometry';
+import { METERS_PER_LY } from './units';
 import { PostFX } from './PostFX';
 import { setMaxAnisotropy } from '../data/assets';
 
@@ -49,6 +54,10 @@ export class Engine {
   readonly starsLayer: StarsLayer;
   readonly extragalacticLayer: ExtragalacticLayer;
 
+  stars: StarCatalog | null = null;
+  readonly labels: LabelOverlay;
+  private readonly labelCandidates: LabelCandidate[] = [];
+  private readonly labelPool: LabelCandidate[] = [];
   private running = false;
   private lastTime = 0;
   private telemetryTimer = 0;
@@ -116,13 +125,29 @@ export class Engine {
           : 'No Google Maps API key: showing Sentinel-2 imagery instead of photorealistic 3D tiles.',
       );
 
+    this.labels = new LabelOverlay(document.getElementById('labels-root') ?? document.body);
+    this.labels.onSelect = (id) => this.select(id);
+
     this.setInitialView();
+    void this.loadCatalogs();
     this.resize();
     window.addEventListener('resize', this.resize);
   }
 
   get layers(): Layer[] {
     return [this.extragalacticLayer, this.starsLayer, this.solarLayer, this.earthLayer];
+  }
+
+  /** Loads star data (parsed in a worker) and hands it to the layers. */
+  private async loadCatalogs(): Promise<void> {
+    try {
+      const stars = await loadStarCatalog();
+      this.starsLayer.setData(stars);
+      this.stars = stars;
+    } catch (e) {
+      console.warn('Star catalogue unavailable, using a procedural star field', e);
+      this.starsLayer.setData(proceduralStars(20_000));
+    }
   }
 
   /** Start: Earth orbit, 20 000 km above Toronto, looking at Earth. */
@@ -266,6 +291,8 @@ export class Engine {
     for (const l of this.layers) l.update(ctx);
     this.postfx.render(dt);
 
+    this.updateLabels(ctx.skyBrightness);
+
     // 5. telemetry
     this.measureSpeed(dt);
     this.fpsAccum.frames++;
@@ -276,6 +303,72 @@ export class Engine {
       this.publishTelemetry();
     }
   };
+
+  /** Selects an object by label id (info panel in Phase 7). */
+  select(id: string | null): void {
+    this.labels.selectedId = id;
+    useStore.getState().setSelection(id);
+  }
+
+  private candidate(i: number): LabelCandidate {
+    let c = this.labelPool[i];
+    if (!c) {
+      c = { id: '', text: '', kind: 'star', rel: new Vector3(), priority: 0, alpha: 0 };
+      this.labelPool[i] = c;
+    }
+    c.offsetPx = 0;
+    return c;
+  }
+
+  /** Gathers label candidates from bodies and named stars and updates the DOM overlay. */
+  private updateLabels(skyBrightness: number): void {
+    const out = this.labelCandidates;
+    out.length = 0;
+    let n = 0;
+    const ppr = this.height / 2 / Math.tan(((this.camera.fovY / 2) * Math.PI) / 180);
+    if (this.solarLayer.active) {
+      for (const b of this.solarLayer.bodies) {
+        const def = b.state.def;
+        if (b.radiusPx > 260) continue; // too close: the HUD names it
+        // Moons only once separated from their parent on screen
+        if (def.kind === 'moon' && def.parent) {
+          const p = this.solarLayer.byId.get(def.parent)!;
+          const sep = b.relKm.angleTo(p.relKm) * ppr;
+          if (sep < 18 + p.radiusPx) continue;
+        }
+        if (def.kind !== 'star' && b.distance > 2e14) continue; // beyond ~1300 AU only the Sun
+        const c = this.candidate(n++);
+        c.id = `body:${def.id}`;
+        c.text = def.name;
+        c.kind = (def.kind === 'star' ? 'sun' : def.kind) as LabelKind;
+        c.rel.copy(b.relKm);
+        c.priority = def.kind === 'star' ? -100 : def.kind === 'moon' ? -20 : -50;
+        c.alpha = def.kind === 'moon' ? 0.8 : 1;
+        c.offsetPx = (b.radiusPx * this.pixelRatio) / this.pixelRatio;
+        out.push(c);
+      }
+    }
+    if (this.stars && this.starsLayer.active && skyBrightness < 0.4) {
+      const camSun = this.camera.galactic.clone().sub(SUN_GALACTIC_LY);
+      const limit = 1.6 + Math.max(0, Math.log2(50 / this.camera.fovY)) * 1.5;
+      const pos = this.stars.positions;
+      for (const s of this.stars.names) {
+        if (s.i === 0) continue;
+        const rel = new Vector3(pos[s.i * 3], pos[s.i * 3 + 1], pos[s.i * 3 + 2]).sub(camSun);
+        const mag = apparentMagnitude(s.M, rel.length() * METERS_PER_LY);
+        if (mag > limit) continue;
+        const c = this.candidate(n++);
+        c.id = `star:${s.i}`;
+        c.text = s.n;
+        c.kind = 'star';
+        c.rel.copy(rel.applyMatrix3(GAL_TO_ECL));
+        c.priority = mag;
+        c.alpha = Math.min(1, (limit - mag) / 0.8) * this.starsLayer.fade;
+        out.push(c);
+      }
+    }
+    this.labels.update(out, this.camera.quatEcl, this.width, this.height, this.camera.fovY);
+  }
 
   private measureSpeed(dt: number): void {
     const nearest = this.nav.focusBody();

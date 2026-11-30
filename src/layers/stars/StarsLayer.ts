@@ -20,6 +20,8 @@ export interface StarData {
   absMag: Float32Array;
   /** Linear RGB (3 per star). */
   colors: Float32Array;
+  /** bit0 = the Sun (1 per star). */
+  flags?: Uint8Array;
 }
 
 const _offset = new Vector3();
@@ -37,28 +39,31 @@ export class StarsLayer extends Layer {
   readonly material: ShaderMaterial;
   /** Overall visibility multiplier (fades the catalogue out beyond its extent). */
   fade = 1;
+  /** Number of stars loaded. */
+  count = 0;
 
   constructor() {
     super();
     this.material = new ShaderMaterial({
       uniforms: {
         uPixelRatio: { value: 1 },
-        uLimitMag: { value: 6.8 },
-        uMinSize: { value: 2.0 },
+        uLimitMag: { value: 6.2 },
+        uMinSize: { value: 1.9 },
         uFade: { value: 1 },
-        /** Hide stars closer than this (ly) – the Solar layer draws the Sun. */
-        uNearCut: { value: 0 },
+        /** The Sun's star point fades in beyond this distance (ly); closer, the Solar layer draws it. */
+        uSunCut: { value: 0.015 },
       },
       vertexShader: /* glsl */ `
         ${LOGDEPTH_VERT_PARS}
         ${POINT_SPRITE_GLSL}
         attribute float aAbsMag;
         attribute vec3 aColor;
+        attribute float aFlags;
         uniform float uPixelRatio;
         uniform float uLimitMag;
         uniform float uMinSize;
         uniform float uFade;
-        uniform float uNearCut;
+        uniform float uSunCut;
         varying vec3 vColor;
         varying float vAlpha;
         void main() {
@@ -68,8 +73,8 @@ export class StarsLayer extends Layer {
           float dPc = max(dLy / 3.26156, 1e-12);
           float mag = aAbsMag + 5.0 * log(dPc) / log(10.0) - 5.0;
           vec3 s = pointSpriteForMagnitude(mag, uLimitMag, uMinSize);
-          float near = smoothstep(uNearCut * 0.5, uNearCut, dLy);
-          vAlpha = s.y * uFade * near;
+          float sunCut = mod(aFlags, 2.0) > 0.5 ? smoothstep(uSunCut * 0.5, uSunCut, dLy) : 1.0;
+          vAlpha = s.y * uFade * sunCut;
           gl_PointSize = vAlpha > 0.003 ? s.x * uPixelRatio : 0.0;
           vColor = aColor * s.z;
           ${LOGDEPTH_VERT}
@@ -92,7 +97,6 @@ export class StarsLayer extends Layer {
       depthTest: false,
       transparent: true,
     });
-    this.setData(proceduralStars(20_000));
   }
 
   setData(data: StarData): void {
@@ -104,6 +108,10 @@ export class StarsLayer extends Layer {
     g.setAttribute('position', new BufferAttribute(data.positions, 3));
     g.setAttribute('aAbsMag', new BufferAttribute(data.absMag, 1));
     g.setAttribute('aColor', new BufferAttribute(data.colors, 3));
+    const flags = new Float32Array(data.absMag.length);
+    if (data.flags) for (let i = 0; i < flags.length; i++) flags[i] = data.flags[i];
+    g.setAttribute('aFlags', new BufferAttribute(flags, 1));
+    this.count = data.absMag.length;
     this.points = new Points(g, this.material);
     this.points.frustumCulled = false;
     this.scene.add(this.points);
@@ -118,6 +126,8 @@ export class StarsLayer extends Layer {
     this.active = this.fade > 0.001 && this.points !== null;
     if (!this.active || !this.points) return;
     this.points.position.copy(_offset);
+    // Catalogue is sorted brightest-first, so quality tiers just draw a prefix.
+    this.points.geometry.setDrawRange(0, Math.ceil(this.count * ctx.quality.starFraction));
     const u = this.material.uniforms;
     u.uPixelRatio.value = ctx.pixelRatio;
     u.uFade.value = this.fade * (1 - 0.985 * ctx.skyBrightness);

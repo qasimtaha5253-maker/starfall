@@ -242,15 +242,17 @@ export class SolarSystemLayer extends Layer {
 
     // Orbits: visible from interplanetary distances; hidden near the ground.
     const earth = this.byId.get('earth')!;
-    const orbitVis = this.showOrbits && earth.distance - earth.state.radius > 3e6;
+    const orbitVis = this.showOrbits && earth.distance > 2e8;
     this.orbits.update(
       (id) => this.byId.get(id)!.relKm,
       (id) => this.byId.get(id)!.radiusPx,
       (id) => this.byId.get(id)!.distance,
       orbitVis,
     );
-    const orbitFar = logFadeOut(sunDist, 3e14, 3e15) * logFadeIn(earth.distance, 3e6, 3e7);
-    for (const o of this.orbits.lines) o.material.uniforms.uOpacity.value *= orbitFar;
+    const orbitFar = logFadeOut(sunDist, 3e14, 3e15);
+    const nearEarth = logFadeIn(earth.distance, 1e9, 2e10);
+    for (const o of this.orbits.lines)
+      o.material.uniforms.uOpacity.value *= orbitFar * (o.parent.id === 'sun' ? nearEarth : 1);
 
     // Asteroid belt: an overview feature, visible from beyond ~0.03 AU of Earth.
     const beltOpacity =

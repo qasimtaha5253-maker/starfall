@@ -10,5 +10,6 @@
 | Planet textures (`textures/planets/*`, optional) | Solar System Scope — solarsystemscope.com/textures | CC BY 4.0 |
 | Photorealistic 3D Tiles | Google Maps Platform — Map Tiles API | Google Maps Platform Terms; attribution shown in-app |
 | Fallback imagery | EOX IT Services GmbH — Sentinel-2 cloudless 2016 (contains modified Copernicus Sentinel data 2016) | CC BY 4.0 |
+| Stars (`data/stars.bin`, `data/stars.json`) | HYG Database v4.1 by David Nash (astronexus) — compiled from Hipparcos, Yale Bright Star and Gliese catalogues | CC BY-SA 4.0 |
 | Planet, Moon and Sun positions | astronomy-engine (Don Cross) | MIT |
 | Draco decoder (`draco/`) | Google Draco via three.js | Apache 2.0 |

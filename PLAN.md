@@ -133,7 +133,7 @@ src/
       Tiles near the surface with cross-fade + attribution, zoom-to-cursor.
 - [x] **3. Solar System** — Sun + bloom, planets, moons, rings, orbit lines, real
       positions.
-- [ ] **4. Stars** — HYG pipeline, worker binary loader, point sprites, labels.
+- [x] **4. Stars** — HYG pipeline, worker binary loader, point sprites, labels.
 - [ ] **5. Galaxy & beyond** — Milky Way backdrop + exterior model, Local Group,
       transitions. Acceptance test: CN Tower → Local Group → back.
 - [ ] **6. Navigation** — fly-to, free-flight (desktop + mobile), collision, cancel.
@@ -192,5 +192,13 @@ src/
   and inclination). The asteroid belt (12k) and Jupiter trojans are procedural
   Keplerian orbits solved on the GPU with real statistics and Kirkwood gaps.
   Photometry is verified against known magnitudes (Jupiter, Venus, full Moon).
+- **Phase 4 notes.** `scripts/build-stars.mjs` converts HYG v4.1 (CC BY-SA 4.0)
+  into a 20-byte-per-star binary (galactic ly relative to the Sun, absolute
+  magnitude, B−V colour, flags) sorted brightest-first: 109 401 stars with known
+  parallax, 2.2 MB. A Web Worker fetches and decodes it. Apparent magnitude is
+  computed per star on the GPU from the camera position. Quality tiers draw a
+  prefix of the sorted catalogue. The Sun is star #0 and hands over from the
+  Solar-System layer beyond ~0.015 ly. Labels are an engine-driven DOM overlay
+  (pooled elements, overlap rejection, transform-only writes).
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).

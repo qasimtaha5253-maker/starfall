@@ -25,9 +25,9 @@ export const LOGDEPTH_FRAG = /* glsl */ `
 export const POINT_SPRITE_GLSL = /* glsl */ `
 vec3 pointSpriteForMagnitude(float mag, float limitMag, float minSize) {
   float flux = pow(10.0, -0.4 * (mag - limitMag));
-  if (flux < 1.0) return vec3(minSize, flux, 1.0);
-  float size = minSize * min(pow(flux, 0.18), 12.0);
-  float intensity = min(1.0 + log(flux) / log(10.0) * 0.6, 8.0);
+  if (flux < 1.0) return vec3(minSize, pow(flux, 1.35), 1.0);
+  float size = minSize * min(pow(flux, 0.22), 14.0);
+  float intensity = min(1.0 + log(flux) / log(10.0) * 0.9, 10.0);
   return vec3(size, 1.0, intensity);
 }
 `;

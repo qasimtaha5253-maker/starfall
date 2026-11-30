@@ -38,6 +38,9 @@ export interface StarfallState {
   /** Developer notice (e.g. missing API key). */
   devNotice: string | null;
   setDevNotice: (n: string | null) => void;
+  /** Selected object id ("body:mars", "star:123", …) or null. */
+  selection: string | null;
+  setSelection: (id: string | null) => void;
 }
 
 export const useStore = create<StarfallState>()((set) => ({
@@ -62,4 +65,6 @@ export const useStore = create<StarfallState>()((set) => ({
     set((s) => (s.attribution?.text === a?.text && s.attribution?.logo === a?.logo ? s : { attribution: a })),
   devNotice: null,
   setDevNotice: (devNotice) => set({ devNotice }),
+  selection: null,
+  setSelection: (selection) => set({ selection }),
 }));
