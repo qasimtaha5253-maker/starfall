@@ -10,10 +10,11 @@ const JUPITER_L0 = 34.396;
 const KIRKWOOD = [2.502, 2.825, 2.958, 3.279];
 
 /**
- * Procedural main belt + Jupiter trojans as Keplerian orbits solved on the
- * GPU. Statistics follow the real belt (semi-major axes 2.1–3.3 AU with
- * Kirkwood gaps, inclinations mostly < 20°, eccentricities < 0.3); individual
- * objects are not real asteroids.
+ * Small bodies as Keplerian orbits solved on the GPU. With
+ * public/data/asteroids.bin (JPL SBDB, ~40k intrinsically brightest objects:
+ * main belt, Trojans, Hildas, Centaurs, Kuiper belt) these are real orbits.
+ * Without it (local dev before `npm run data`) a procedural placeholder with
+ * main-belt statistics is shown instead.
  */
 export class AsteroidBelt {
   readonly points: Points;
@@ -64,6 +65,8 @@ export class AsteroidBelt {
     this.material = new ShaderMaterial({
       uniforms: {
         uDays: { value: 0 },
+        /** Epoch of the mean anomalies, days since J2000 (0 for the procedural placeholder). */
+        uEpoch: { value: 0 },
         uOpacity: { value: 1 },
         uPixelRatio: { value: 1 },
       },
@@ -72,13 +75,15 @@ export class AsteroidBelt {
         attribute vec4 aOrbit;
         attribute vec4 aOrbit2;
         uniform float uDays;
+        uniform float uEpoch;
+        varying vec3 vTint;
         uniform float uPixelRatio;
         uniform float uOpacity;
         varying float vAlpha;
         void main() {
           float a = aOrbit.x, e = aOrbit.y, inc = aOrbit.z, node = aOrbit.w;
           float peri = aOrbit2.x;
-          float M = mod(aOrbit2.y + aOrbit2.z * uDays, 6.2831853);
+          float M = mod(aOrbit2.y + aOrbit2.z * (uDays - uEpoch), 6.2831853);
           float E = M;
           for (int i = 0; i < 5; i++) E = E - (E - e * sin(E) - M) / (1.0 - e * cos(E));
           vec2 p = vec2(a * (cos(E) - e), a * sqrt(1.0 - e * e) * sin(E));
@@ -91,17 +96,21 @@ export class AsteroidBelt {
           gl_Position = projectionMatrix * mv;
           gl_PointSize = 1.3 * uPixelRatio;
           vAlpha = uOpacity * aOrbit2.w;
+          float aAu = a / ${AU_KM.toFixed(1)};
+          // Kuiper belt objects bluish-grey, Trojans/Hildas neutral, main belt warm
+          vTint = aAu > 25.0 ? vec3(0.55, 0.62, 0.75) : aAu > 3.6 ? vec3(0.62, 0.58, 0.52) : vec3(0.62, 0.56, 0.48);
           ${LOGDEPTH_VERT}
         }
       `,
       fragmentShader: /* glsl */ `
         ${LOGDEPTH_FRAG_PARS}
         varying float vAlpha;
+        varying vec3 vTint;
         void main() {
           ${LOGDEPTH_FRAG}
           vec2 d = gl_PointCoord * 2.0 - 1.0;
           float f = max(0.0, 1.0 - dot(d, d));
-          gl_FragColor = vec4(vec3(0.62, 0.56, 0.48) * f * vAlpha, 1.0);
+          gl_FragColor = vec4(vTint * f * vAlpha, 1.0);
         }
       `,
       blending: AdditiveBlending,
@@ -110,6 +119,42 @@ export class AsteroidBelt {
     });
     this.points = new Points(g, this.material);
     this.points.frustumCulled = false;
+  }
+
+  /** True once real JPL SBDB orbits replaced the procedural placeholder. */
+  real = false;
+
+  /**
+   * Replaces the placeholder with real osculating elements from
+   * public/data/asteroids.bin (8 floats per object: a [AU], e, i, Ω, ω, M at
+   * epoch [rad], n [rad/day], H), sorted brightest first.
+   */
+  setRealOrbits(elements: Float32Array, epochDaysSinceJ2000: number, maxCount: number): void {
+    const n = Math.min(Math.floor(elements.length / 8), maxCount);
+    const orbit = new Float32Array(n * 4);
+    const orbit2 = new Float32Array(n * 4);
+    for (let k = 0; k < n; k++) {
+      const o = k * 8;
+      const H = elements[o + 7];
+      orbit.set([elements[o] * AU_KM, elements[o + 1], elements[o + 2], elements[o + 3]], k * 4);
+      // brightness: H ≈ 3 (Ceres) → 1, H ≈ 16 → 0.25
+      orbit2.set(
+        [
+          elements[o + 4],
+          elements[o + 5],
+          elements[o + 6],
+          0.25 + 0.75 * Math.min(1, Math.max(0, (16 - H) / 10)),
+        ],
+        k * 4,
+      );
+    }
+    const g = this.points.geometry;
+    g.setAttribute('position', new BufferAttribute(new Float32Array(n * 3), 3));
+    g.setAttribute('aOrbit', new BufferAttribute(orbit, 4));
+    g.setAttribute('aOrbit2', new BufferAttribute(orbit2, 4));
+    g.setDrawRange(0, n);
+    this.material.uniforms.uEpoch.value = epochDaysSinceJ2000;
+    this.real = true;
   }
 
   /** @param daysSinceJ2000 simulation time; @param opacity visibility 0..1 */

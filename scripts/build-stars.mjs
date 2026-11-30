@@ -10,7 +10,7 @@
 //     u8 flags              bit0 = the Sun, bit1 = has a proper name
 import { readFile } from 'node:fs/promises';
 import { Rotation_EQJ_GAL } from 'astronomy-engine';
-import { download, log, writeOut } from './lib/util.mjs';
+import { tryDownload, log, writeOut } from './lib/util.mjs';
 
 const HYG_URL = 'https://raw.githubusercontent.com/astronexus/HYG-Database/main/hyg/CURRENT/hygdata_v41.csv';
 const LY_PER_PC = 3.261563777;
@@ -96,7 +96,8 @@ function designation(bayer, flam, con) {
 }
 
 export async function buildStars({ maxCount = 120_000 } = {}) {
-  const csvPath = await download(HYG_URL, { name: 'hygdata_v41.csv' });
+  const csvPath = await tryDownload(HYG_URL, 'Stars (HYG v4.1)', { name: 'hygdata_v41.csv' });
+  if (!csvPath) return false;
   const text = await readFile(csvPath, 'utf8');
   const lines = text.split(/\r?\n/);
   const header = parseCsvLine(lines[0]);

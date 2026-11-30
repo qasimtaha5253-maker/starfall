@@ -11,6 +11,7 @@ import {
   ShaderMaterial,
   SphereGeometry,
   WebGLRenderTarget,
+  type Texture,
   AdditiveBlending,
   ClampToEdgeWrapping,
   type WebGLRenderer,
@@ -135,6 +136,8 @@ export class MilkyWaySky {
     this.displayMat = new ShaderMaterial({
       uniforms: {
         uSky: { value: this.skyTarget.texture },
+        /** 1 = ESA Gaia map (longitude increases to the left), 0 = procedural bake. */
+        uGaia: { value: 0 },
         uOpacity: { value: 0 },
         uBrightness: { value: 1 },
       },
@@ -150,6 +153,7 @@ export class MilkyWaySky {
       fragmentShader: /* glsl */ `
         ${LOGDEPTH_FRAG_PARS}
         uniform sampler2D uSky;
+        uniform float uGaia;
         uniform float uOpacity;
         uniform float uBrightness;
         varying vec3 vDir;
@@ -158,7 +162,7 @@ export class MilkyWaySky {
           vec3 d = normalize(vDir);
           float l = atan(d.y, d.x);
           float b = asin(clamp(d.z, -1.0, 1.0));
-          vec2 uv = vec2(l / 6.2831853 + 0.5, b / 3.14159265 + 0.5);
+          vec2 uv = vec2(uGaia > 0.5 ? 0.5 - l / 6.2831853 : l / 6.2831853 + 0.5, b / 3.14159265 + 0.5);
           vec3 c = texture2D(uSky, uv).rgb;
           gl_FragColor = vec4(c * uOpacity * uBrightness, 1.0);
         }
@@ -177,6 +181,17 @@ export class MilkyWaySky {
 
   get ready(): boolean {
     return this.stage === 'done';
+  }
+
+  /**
+   * Uses the real ESA Gaia DR2 all-sky map (galactic equirectangular) instead
+   * of the procedural bake, which then never runs.
+   */
+  useGaiaMap(texture: Texture): void {
+    texture.wrapS = RepeatWrapping;
+    this.displayMat.uniforms.uSky.value = texture;
+    this.displayMat.uniforms.uGaia.value = 1;
+    this.stage = 'done';
   }
 
   /** Advances the progressive bake by one step (call once per frame). */

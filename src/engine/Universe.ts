@@ -69,12 +69,84 @@ export function poleToMatrix(raDeg: number, decDeg: number, spinDeg: number, out
   return out;
 }
 
+/** JPL "Planetary Satellite Mean Elements" record (scripts/build-moons.mjs). */
+export interface MoonElements {
+  frame: 'laplace' | 'equatorial' | 'ecliptic';
+  /** km */
+  a: number;
+  e: number;
+  /** argument of periapsis, deg */
+  w: number;
+  /** mean anomaly at J2000, deg */
+  M: number;
+  /** inclination, deg */
+  i: number;
+  /** ascending node, deg */
+  node: number;
+  /** sidereal period, days */
+  P: number;
+  /** apsidal / nodal precession periods, years (null = none) */
+  Papsis: number | null;
+  Pnode: number | null;
+  /** Laplace-plane pole (ICRF), deg */
+  poleRa: number | null;
+  poleDec: number | null;
+}
+
+const _frame = new Matrix3();
+
+/**
+ * Moon position (relative to its planet, ecliptic axes, metres) from JPL mean
+ * elements: Kepler's equation for the mean anomaly, apsidal advance and nodal
+ * regression (sign follows cos i, so retrograde Triton's node advances), then
+ * the element frame (local Laplace plane, planet equator or J2000 ecliptic).
+ */
+export function moonPositionFromElements(
+  el: MoonElements,
+  daysSinceJ2000: number,
+  parentEquatorFrame: Matrix3,
+  out = new Vector3(),
+): Vector3 {
+  const years = daysSinceJ2000 / 365.25;
+  const cosI = Math.cos(el.i * DEG);
+  const w = (el.w + (el.Papsis ? (360 * years) / el.Papsis : 0)) * DEG;
+  const node = (el.node - (el.Pnode ? (Math.sign(cosI) * 360 * years) / el.Pnode : 0)) * DEG;
+  const M = ((el.M + (360 * daysSinceJ2000) / el.P) % 360) * DEG;
+  const e = el.e;
+  let E = M;
+  for (let k = 0; k < 8; k++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+  const a = el.a * 1000;
+  const xp = a * (Math.cos(E) - e);
+  const yp = a * Math.sqrt(1 - e * e) * Math.sin(E);
+  // perifocal → reference plane: Rz(node) · Rx(i) · Rz(w)
+  const cw = Math.cos(w);
+  const sw = Math.sin(w);
+  const x1 = xp * cw - yp * sw;
+  const y1 = xp * sw + yp * cw;
+  const ci = cosI;
+  const si = Math.sin(el.i * DEG);
+  const x2 = x1;
+  const y2 = y1 * ci;
+  const z2 = y1 * si;
+  const co = Math.cos(node);
+  const so = Math.sin(node);
+  out.set(x2 * co - y2 * so, x2 * so + y2 * co, z2);
+  if (el.frame === 'ecliptic') return out;
+  if (el.frame === 'laplace' && el.poleRa !== null && el.poleDec !== null) {
+    poleToMatrix(el.poleRa, el.poleDec, 0, _frame).premultiply(EQJ_TO_ECL);
+    return out.applyMatrix3(_frame);
+  }
+  return out.applyMatrix3(parentEquatorFrame);
+}
+
 /**
  * Positions and orientations of every Solar-System body for the current
  * simulation time, in float64 heliocentric ecliptic metres.
  */
 export class Universe {
   readonly bodies: BodyState[];
+  /** JPL mean elements for moons (public/data/moons.json), when loaded. */
+  moonElements: Record<string, MoonElements> | null = null;
   readonly byId = new Map<BodyId, BodyState>();
   time: AstroTime | null = null;
 
@@ -140,6 +212,12 @@ export class Universe {
       const orbit = s.def.orbit;
       if (!orbit || !s.def.parent || ['io', 'europa', 'ganymede', 'callisto'].includes(s.id)) continue;
       const parent = this.get(s.def.parent);
+      const el = this.moonElements?.[s.id];
+      if (el) {
+        moonPositionFromElements(el, daysSinceJ2000, parent.equatorFrame, s.position).add(parent.position);
+        continue;
+      }
+      // Placeholder (no JPL elements loaded): circular orbit with approximate phase.
       const theta = (orbit.phase0 + (360 * daysSinceJ2000) / orbit.periodDays) * DEG;
       _v.set(Math.cos(theta), Math.sin(theta), 0).multiplyScalar(orbit.a * 1000);
       if (orbit.inclination) _v.applyMatrix3(rotationX(orbit.inclination * DEG, _tmpM2));

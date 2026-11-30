@@ -19,6 +19,7 @@ import { METERS_PER_LY } from '../../engine/units';
 import { LOGDEPTH_FRAG, LOGDEPTH_FRAG_PARS, LOGDEPTH_VERT, LOGDEPTH_VERT_PARS } from '../shared/glsl';
 import type { MilkyWayParticles, ParticleSet } from './milkyWayParticles';
 import { MilkyWaySky } from './MilkyWaySky';
+import { loadOptionalTexture } from '../../data/assets';
 
 /** A curated nebula / cluster from public/data/objects.json. */
 export interface NotableObject {
@@ -145,6 +146,17 @@ export class GalaxyLayer extends Layer {
     super();
     this.sky = new MilkyWaySky(skyWidth);
     this.scene.add(this.sky.mesh);
+    // Real Milky Way backdrop (ESA Gaia DR2 sky map) when the data step fetched it;
+    // otherwise the procedural bake is kept as a local-dev placeholder.
+    this.gaiaPending = true;
+    void loadOptionalTexture('sky/milkyway.jpg').then((t) => {
+      this.gaiaPending = false;
+      if (t) this.sky.useGaiaMap(t);
+      else
+        console.warn(
+          '[starfall] ESA Gaia sky map not found — using the procedural Milky Way placeholder. Run `npm run data`.',
+        );
+    });
     this.objectMat = new ShaderMaterial({
       uniforms: { uPPR: { value: 1000 }, uOpacity: { value: 1 } },
       vertexShader: /* glsl */ `
@@ -264,8 +276,11 @@ export class GalaxyLayer extends Layer {
     this.scene.add(this.objectPoints);
   }
 
+  /** True until we know whether the Gaia map exists (don't start the placeholder bake before). */
+  private gaiaPending = false;
+
   update(ctx: FrameContext): void {
-    this.sky.bakeStep(this.renderer);
+    if (!this.gaiaPending) this.sky.bakeStep(this.renderer);
     const cam = ctx.camera;
     _cam.copy(cam.galactic);
     const dSun = _cam.distanceTo(SUN_GALACTIC_LY);

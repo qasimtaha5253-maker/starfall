@@ -24,6 +24,7 @@ import { FreeFlight } from '../nav/FreeFlight';
 import { TargetRegistry, placeSpec, type Target } from '../nav/targets';
 import type { Layer } from './Layer';
 import type { BodyId } from '../data/bodies';
+import type { MoonElements } from './Universe';
 import { LabelOverlay, type LabelCandidate, type LabelKind } from '../ui/labels/LabelOverlay';
 import { GAL_TO_ECL, SUN_GALACTIC_LY, galacticLyToEclipticMeters } from './frames';
 import { apparentMagnitude } from './photometry';
@@ -215,6 +216,26 @@ export class Engine {
   /** Loads catalogues lazily; big binaries are parsed / generated in workers. */
   private async loadCatalogs(): Promise<void> {
     const base = import.meta.env.BASE_URL;
+    const placeholder = (what: string) =>
+      console.warn(
+        `[starfall] ${what} not found — using a placeholder. Run \`npm run data\` to download the real data.`,
+      );
+    void fetch(`${base}data/moons.json`)
+      .then((r) => (r.ok ? (r.json() as Promise<Record<string, MoonElements>>) : Promise.reject(r.status)))
+      .then((m) => (this.universe.moonElements = m))
+      .catch(() => placeholder('Moon orbital elements (JPL)'));
+    void fetch(`${base}data/asteroids.bin`)
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status)))
+      .then((buf) => {
+        const dv = new DataView(buf);
+        if (String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3)) !== 'SFAS')
+          throw new Error('bad asteroid file');
+        const count = dv.getUint32(8, true);
+        const epochJd = dv.getFloat64(16, true);
+        const max = { low: 12_000, medium: 25_000, high: 40_000 }[this.quality.tier];
+        this.solarLayer.belt.setRealOrbits(new Float32Array(buf, 24, count * 8), epochJd - 2451545.0, max);
+      })
+      .catch(() => placeholder('Asteroid orbits (JPL SBDB)'));
     void fetch(`${base}data/galaxies.json`)
       .then((r) => r.json() as Promise<GalaxyRecord[]>)
       .then((g) => this.extragalacticLayer.setGalaxies(g))
