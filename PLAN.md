@@ -1,0 +1,160 @@
+# Starfall — build plan
+
+A seamless Earth-to-Universe explorer: one Three.js renderer, one continuous camera,
+street level (≈1 m) out to the Local Group (≈10 Mly) with no loading screens.
+
+This file is the living plan. Each phase ends with a commit; the checklist below is
+kept in sync with what is actually in the repo.
+
+---
+
+## 1. Architecture
+
+### 1.1 The precision problem
+
+The scene spans ~10⁰ m to ~10²³ m. float32 (GPU) has ~7 significant digits, float64
+(CPU) ~16. No single coordinate space works, so the engine uses:
+
+1. **Hierarchical reference frames** (CPU, float64), each with a natural unit:
+
+   | Frame id        | Origin          | Axes                                | Unit | Used by layer                |
+   | --------------- | --------------- | ----------------------------------- | ---- | ---------------------------- |
+   | `ecef`          | Earth centre    | Earth-fixed (rotates with Earth)    | m    | Earth (3D tiles + globe)     |
+   | `ecliptic`      | Sun centre      | ecliptic & equinox J2000            | km   | Solar System                 |
+   | `galactic`      | Galactic Centre | IAU galactic (x→GC from Sun, z→NGP) | ly   | Stars, Milky Way, nebulae    |
+   | `extragalactic` | Galactic Centre | IAU galactic                        | Mly  | Local Group, nearby galaxies |
+
+   The Sun sits at `SUN_GALACTIC = (-26 670 ly, 0, +68 ly)` in the galactic frame.
+
+2. **Canonical camera state** is stored relative to an _anchor_ body (Earth-fixed
+   when near Earth, body-centred inertial near another body, heliocentric
+   otherwise), in metres, float64. The anchor is re-chosen automatically
+   (sphere-of-influence rule); a re-anchor preserves the absolute position and
+   orientation exactly, so it is invisible. Anchoring is what keeps a street view
+   still while Earth spins and orbits at 30 km/s.
+
+3. **Layered multi-pass rendering** (`src/engine/LayeredRenderer.ts`): every layer
+   owns a `THREE.Scene` and a `THREE.PerspectiveCamera` that shares the master
+   orientation and FOV but has its own near/far in its own units. Layers render
+   far → near (extragalactic → galactic → solar → earth) into the same HDR buffer,
+   clearing depth between passes. A layer that contributes nothing at the current
+   scale is skipped.
+
+4. **Floating origin / camera-relative rendering** inside each layer: the layer
+   camera always sits at the origin; every object's transform is
+   `(objectPos − cameraPos)` computed in float64 and only then handed to three.js.
+   three.js builds `modelViewMatrix` on the CPU in float64, so tile meshes with ECEF
+   (~6.4e6 m) transforms stay jitter-free at street level.
+   The renderer uses a **logarithmic depth buffer**; custom shaders include the
+   `logdepthbuf` chunks.
+
+5. **Scale-based LOD & fading** (`src/engine/lod.ts`): each body computes its
+   projected radius in pixels; representation cross-fades
+   _full 3D (tiles / textured sphere) → lit sphere → point impostor_ across a pixel
+   band so nothing pops. Layer visibility uses the same smooth ramps.
+
+6. **Earth LOD chain**: Google Photorealistic 3D Tiles below ~1 000 km altitude,
+   cross-faded with a textured globe (Blue Marble day, Black Marble night, clouds,
+   specular ocean mask, atmospheric scattering) above. No Google key → globe plus a
+   free satellite-imagery tile pyramid at all altitudes and a dev notice.
+
+### 1.2 Engine ↔ UI split
+
+- `src/engine/` + `src/layers/` + `src/nav/` are plain TypeScript classes driven by
+  their own `requestAnimationFrame` loop. They never import React.
+- `src/ui/` is React, used only for the HUD overlay.
+- `src/state/store.ts` (Zustand) is the bridge: the engine publishes telemetry at
+  ~10 Hz (altitude, speed, frame, lat/lon, heading, selection); the UI calls engine
+  commands (`flyTo`, `setMode`, `select`, …) through a typed `EngineApi`.
+
+### 1.3 Time
+
+`SimClock` holds a Julian date (TT/UTC via astronomy-engine `AstroTime`) and a rate.
+Default is real time. Planet positions, Earth rotation (GAST), axial tilt and Sun
+direction all derive from it.
+
+### 1.4 Navigation (`src/nav/`)
+
+- **Orbit** (default): zoom-to-cursor along the pointer ray; step size proportional to
+  distance to the nearest surface (exponential approach, so one gesture spans 20+
+  orders of magnitude). Drag grabs and rotates the body under the pointer; right-drag /
+  two-finger twist tilts and turns. Inertia on everything.
+- **Fly-to**: van Wijk & Nuij optimal zoom-and-pan path in log-distance space, duration
+  ∝ log(distance ratio); any input cancels.
+- **Free-flight**: 6-DoF ship. Speed auto-scales with distance to nearest body.
+  Soft collision keeps a minimum altitude over every body.
+- **Tours**: JSON keyframes → sequence of fly-tos with captions and holds.
+
+### 1.5 Data (`scripts/` → `public/data/`)
+
+| Dataset                       | Source                                 | Output                     |
+| ----------------------------- | -------------------------------------- | -------------------------- |
+| Stars (≈120k brightest)       | HYG v4.1 (CC BY-SA 4.0)                | `stars.bin` + `stars.json` |
+| Planets/moons positions       | astronomy-engine (runtime)             | —                          |
+| Planets/moons physical data   | NASA fact sheets (curated)             | `src/data/bodies.ts`       |
+| Local Group + nearby galaxies | McConnachie 2012 / Karachentsev UNGC   | `galaxies.json` (curated)  |
+| Notable deep-sky objects      | curated (Messier/NGC highlights)       | `objects.json`             |
+| Earth textures                | NASA Blue/Black Marble (public domain) | `public/textures/earth/*`  |
+
+`public/data/CREDITS.md` and the in-app Credits panel list every source and license.
+
+---
+
+## 2. Folder structure
+
+```
+api/                 Vercel serverless functions (places.ts)
+public/
+  data/              generated catalogs + CREDITS.md
+  textures/          planet/earth/galaxy textures
+  icons/             PWA icons
+scripts/             Node data pipeline (npm run data)
+src/
+  engine/            frames, math, units, time, camera, LOD, layered renderer
+    math/            float64 Vec3d / Mat3d / Quatd
+  layers/            earth/ solar/ stars/ galaxy/ extragalactic/
+  nav/               orbit, fly-to paths, free-flight, input
+  data/              catalog types, loaders, web worker, body tables
+  state/             zustand store, deep links, bookmarks, settings
+  ui/                React HUD overlay
+  audio/             procedural Web Audio ambience
+  tours/             tour engine + JSON tours
+```
+
+---
+
+## 3. Phase checklist
+
+- [x] **0. Scaffold** — Vite + TS strict + React overlay + Three.js engine skeleton,
+      ESLint/Prettier, Vitest, PLAN.md, `.env.example`, GitHub Actions CI.
+- [ ] **1. Engine core** — frames + float64 math with tests, layered multi-pass
+      renderer, floating origin, orbit camera with distance-scaled zoom.
+- [ ] **2. Earth** — globe (atmosphere, day/night, city lights, clouds), Google 3D
+      Tiles near the surface with cross-fade + attribution, zoom-to-cursor.
+- [ ] **3. Solar System** — Sun + bloom, planets, moons, rings, orbit lines, real
+      positions.
+- [ ] **4. Stars** — HYG pipeline, worker binary loader, point sprites, labels.
+- [ ] **5. Galaxy & beyond** — Milky Way backdrop + exterior model, Local Group,
+      transitions. Acceptance test: CN Tower → Local Group → back.
+- [ ] **6. Navigation** — fly-to, free-flight (desktop + mobile), collision, cancel.
+- [ ] **7. Features** — search, info panels + Wikipedia, bookmarks, deep links.
+- [ ] **8. HUD, audio, tours** — full HUD, ambience, 4 tours, cinematic mode, intro.
+- [ ] **9. Polish & ship** — quality tiers, PWA, reduced motion, credits, README,
+      Vercel config, QA pass.
+
+---
+
+## 4. Blockers, fallbacks & decisions log
+
+- **Restricted network in the build container.** Only the npm registry and
+  `raw.githubusercontent.com` are reachable while building. Consequences:
+  - HYG v4.1 is fetched from the `astronexus/HYG-Database` GitHub mirror.
+  - Earth textures come from NASA-derived public-domain images mirrored in the
+    `vasturiano/three-globe` repo.
+  - Solar System Scope planet textures (CC BY 4.0) are not reachable here;
+    `npm run data` tries to fetch them on a developer machine, and the app falls
+    back to procedural planet shading when they are missing.
+- **TypeScript 6.0** is used rather than 7.x because `typescript-eslint` currently
+  supports `<6.1`.
+- `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
+  (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).

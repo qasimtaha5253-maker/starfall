@@ -1,0 +1,67 @@
+:root {
+  --hud-cyan: #5ff3ff;
+  --hud-teal: #2dd4bf;
+  --hud-dim: rgba(95, 243, 255, 0.45);
+  --glass: rgba(6, 14, 24, 0.55);
+  --glass-border: rgba(95, 243, 255, 0.25);
+  --text: #e6fbff;
+  --font-ui: 'Space Grotesk', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+  color: var(--text);
+  font-family: var(--font-ui);
+  overscroll-behavior: none;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+#starfall-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  display: block;
+  outline: none;
+}
+
+#ui-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.hud-logo {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 16px);
+  left: calc(env(safe-area-inset-left) + 16px);
+  letter-spacing: 0.4em;
+  font-weight: 700;
+  color: var(--hud-cyan);
+  text-shadow: 0 0 8px rgba(95, 243, 255, 0.6);
+}
+
+.hud-fps {
+  position: absolute;
+  bottom: calc(env(safe-area-inset-bottom) + 12px);
+  right: calc(env(safe-area-inset-right) + 16px);
+  font-size: 11px;
+  color: var(--hud-dim);
+}

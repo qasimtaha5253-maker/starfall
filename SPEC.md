@@ -9,16 +9,18 @@ Work in phases (listed below). Commit after each phase with a clear message. Bef
 ## 1. Product requirements
 
 ### Core experience
+
 - **One continuous universe** with no loading screens between scales. Zooming goes seamlessly from street level (≈1 m) to Earth orbit, the Solar System (AU), nearby stars (light-years), the Milky Way (≈100,000 ly), and the Local Group and nearby galaxies (millions of ly).
 - **Feels like space:** a cinematic, realistic look (atmosphere glow, day/night terminator using the real Sun direction for the current date/time, city lights on the night side, bloom on the Sun and bright stars, a starfield with real colours) and a **sci-fi HUD overlay** on top.
 
 ### Navigation (all four modes)
+
 1. **Scroll / pinch zoom:** zoom toward the cursor or finger. Zoom speed scales with distance to the nearest surface or object, so one gesture can take you from a street to intergalactic space smoothly.
 2. **Tap-to-fly:** tap any point on Earth, a planet, a moon, a star, a galaxy, or a search result to start a cinematic fly-to. Use a smooth zoom-and-pan path (van Wijk & Nuij "optimal" path, or interpolation in log-distance space): rise out, travel, then descend. Duration scales with log of the distance travelled. Any user input cancels the flight cleanly.
 3. **Free-flight (spaceship mode):**
    - Desktop: WASD to move, Q/E to roll, Space/Ctrl for up/down, mouse-look with pointer lock, Shift to boost, and the scroll wheel adjusts throttle.
    - Mobile: an on-screen virtual joystick for movement, drag to look, and a throttle slider.
-   - Speed auto-scales with distance to the nearest body (like SpaceEngine). Show it in the HUD as m/s, km/s, multiples of *c*, ly/s, and so on.
+   - Speed auto-scales with distance to the nearest body (like SpaceEngine). Show it in the HUD as m/s, km/s, multiples of _c_, ly/s, and so on.
    - Prevent flying through the surfaces of Earth, planets, or the Sun (soft collision / minimum altitude).
 4. **Guided tours:** JSON-defined keyframe journeys with camera targets, durations, and caption text, with play/pause/skip controls. Ship at least these tours:
    - "Powers of Ten": from a street in Toronto out to the edge of the Local Group
@@ -27,6 +29,7 @@ Work in phases (listed below). Commit after each phase with a clear message. Bef
    - "Journey to Andromeda"
 
 ### Features (v1)
+
 - **Search anywhere:** one search bar that returns both Earth places and space objects.
   - Earth: Google Places API (New) Text Search / Autocomplete through a Vercel serverless function (`/api/places`). Fallback: Nominatim, respecting its usage policy (debounced, with a proper User-Agent/Referer).
   - Space: a local fuzzy index (Fuse.js) over the bundled catalogs (planets, moons, named stars, Messier/NGC highlights, galaxies).
@@ -54,6 +57,7 @@ Work in phases (listed below). Commit after each phase with a clear message. Bef
 ---
 
 ## 2. Tech stack
+
 - **Vite + TypeScript (strict)**
 - **Three.js** for all rendering in one renderer. Do **not** combine CesiumJS and Three.js; keeping one engine makes the Earth↔space transition seamless.
 - **3DTilesRendererJS** (`3d-tiles-renderer`, NASA-AMMOS) with its Google Cloud auth plugin to stream **Google Photorealistic 3D Tiles**. Follow Google's attribution requirements: show the Google logo and the data attributions on screen whenever tiles are visible.
@@ -76,6 +80,7 @@ The scene spans roughly 10⁰ to 10²⁴ metres. float32 on the GPU (and even fl
    - **Extragalactic frame:** Mly, centred on the Milky Way.
 
    The camera has a position in each frame. Write well-tested conversion functions between frames: lat/lon/alt → ECEF, ECEF → heliocentric (Earth rotation via GMST, axial tilt, Earth's orbital position), RA/Dec/distance → equatorial cartesian → galactic.
+
 2. **Layered multi-pass rendering:** render each frame's scene far-to-near (extragalactic → galactic → solar → Earth), each with its own camera at the correct scaled position. Use the same orientation and FOV for every layer, and clear depth between passes. This avoids precision problems and z-fighting.
 3. **Floating origin / camera-relative rendering** inside each layer: subtract the camera position in float64 before sending positions to the GPU. Use a **logarithmic depth buffer** where needed.
 4. **Scale-based LOD and fading:**
@@ -87,6 +92,7 @@ The scene spans roughly 10⁰ to 10²⁴ metres. float32 on the GPU (and even fl
 ---
 
 ## 4. Data (real catalogs)
+
 Preprocess catalogs with Node scripts in `/scripts`. Output compact binary or JSON files in `/public/data`, and load them lazily by scale tier.
 
 - **Planets and moons:** positions from astronomy-engine. Real radii, axial tilts, rotation. Textures from public-domain or CC-BY sources (NASA, Solar System Scope CC BY 4.0), with attribution in an About/Credits panel. Include Saturn's rings, the major moons, Pluto, and the asteroid belt as instanced points.
@@ -101,6 +107,7 @@ Preprocess catalogs with Node scripts in `/scripts`. Output compact binary or JS
 ---
 
 ## 5. UI / HUD design ("realistic scene + sci-fi HUD")
+
 - **HUD style:**
   - Thin cyan/teal line work and a monospace font for numbers (e.g. JetBrains Mono / Space Grotesk), with glassmorphism panels (backdrop blur, subtle borders).
   - Small corner brackets, gentle animated transitions, and an optional faint scanline effect.
@@ -119,6 +126,7 @@ Preprocess catalogs with Node scripts in `/scripts`. Output compact binary or JS
 ---
 
 ## 6. Performance targets
+
 - 60 fps on a modern laptop and 30+ fps on a mid-range phone.
 - Auto quality tiers (Low/Med/High): adjusts tile error target, bloom, star count, and pixel ratio. The user can override it in settings.
 - Dispose of GPU resources for layers that are off-screen for a while. Lazy-load catalog data per tier.
@@ -127,6 +135,7 @@ Preprocess catalogs with Node scripts in `/scripts`. Output compact binary or JS
 ---
 
 ## 7. Config, keys & deployment
+
 - `.env.example` with:
   - `VITE_GOOGLE_MAPS_API_KEY`: used client-side for 3D tiles. Document that it **must** be restricted by HTTP referrer to the Vercel domain and localhost, and limited to the Map Tiles API.
   - `GOOGLE_PLACES_API_KEY`: server-side only, used by `/api/places`.
@@ -146,6 +155,7 @@ Preprocess catalogs with Node scripts in `/scripts`. Output compact binary or JS
 ---
 
 ## 8. Phases (commit after each; keep `PLAN.md` checklist updated)
+
 0. **Scaffold:**
    - Vite + TS + React overlay + Three.js engine skeleton, ESLint/Prettier, Vitest.
    - `PLAN.md`, `.env.example`.
@@ -169,6 +179,7 @@ Preprocess catalogs with Node scripts in `/scripts`. Output compact binary or JS
 ---
 
 ## 9. Quality bar
+
 - The **killer moment**: a pinch/scroll from a street-level view of the CN Tower all the way out to the Local Group and back, smooth, with no jitter, no z-fighting, and no visible popping. Treat this as the acceptance test for the architecture. Prove it works by the end of Phase 5, before polishing anything else.
 - Clean, typed, modular code: `src/engine/` (frames, layers, camera, LOD), `src/layers/` (earth, solar, stars, galaxy, extragalactic), `src/nav/`, `src/data/`, `src/ui/`, `src/audio/`, `src/tours/`.
 - Write unit tests for all coordinate math and URL state encoding/decoding.
