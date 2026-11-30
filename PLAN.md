@@ -127,7 +127,7 @@ src/
 
 - [x] **0. Scaffold** — Vite + TS strict + React overlay + Three.js engine skeleton,
       ESLint/Prettier, Vitest, PLAN.md, `.env.example`, GitHub Actions CI.
-- [ ] **1. Engine core** — frames + float64 math with tests, layered multi-pass
+- [x] **1. Engine core** — frames + float64 math with tests, layered multi-pass
       renderer, floating origin, orbit camera with distance-scaled zoom.
 - [ ] **2. Earth** — globe (atmosphere, day/night, city lights, clouds), Google 3D
       Tiles near the surface with cross-fade + attribution, zoom-to-cursor.
@@ -156,5 +156,15 @@ src/
     back to procedural planet shading when they are missing.
 - **TypeScript 6.0** is used rather than 7.x because `typescript-eslint` currently
   supports `<6.1`.
+- **Phase 1 notes.** three.js `Vector3`/`Matrix3`/`Quaternion` are used as the
+  float64 CPU math types (they store JS doubles; `modelViewMatrix` is composed on
+  the CPU in float64 and only then uploaded as float32). Earth rotation chain is
+  verified against astronomy-engine's `ObserverVector` to < 5 m; geodetic maths
+  against PROJ to < 1 mm.
+- **Zoom model.** Zoom-in moves along the pointer ray toward the surface hit (or
+  toward a body "snapped" near the pointer), so the point under the cursor stays
+  fixed. Zoom-out rises radially from the body the zoom started on and relaxes
+  the view toward it, so one long zoom frames street → Earth → Solar System →
+  Galaxy → Local Group (Powers-of-Ten style) and zooming back in returns.
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).

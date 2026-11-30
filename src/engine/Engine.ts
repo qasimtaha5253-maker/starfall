@@ -1,21 +1,128 @@
-import { WebGLRenderer } from 'three';
+import { NoToneMapping, SRGBColorSpace, Vector3, WebGLRenderer } from 'three';
 import { useStore } from '../state/store';
+import { UniverseCamera } from './camera';
+import type { FrameContext } from './FrameContext';
+import { LayeredRenderer } from './LayeredRenderer';
+import { QUALITY_PRESETS, type QualitySettings } from './quality';
+import { SimClock } from './time';
+import { Universe } from './Universe';
+import { ecefToGeodetic, enuToEcefMatrix, geodeticToEcef } from './frames';
+import { SolarSystemLayer } from '../layers/solar/SolarSystemLayer';
+import { StarsLayer } from '../layers/stars/StarsLayer';
+import { ExtragalacticLayer } from '../layers/extragalactic/ExtragalacticLayer';
+import { EarthLayer, createPrecisionFixture } from '../layers/earth/EarthLayer';
+import { InputManager } from '../nav/InputManager';
+import { NavWorld } from '../nav/NavWorld';
+import { OrbitController } from '../nav/OrbitController';
+import type { Layer } from './Layer';
+
+const TELEMETRY_INTERVAL = 0.1; // s
+
+const FRAME_LABELS = {
+  ecef: 'Earth-fixed (ECEF)',
+  inertial: (name: string) => `${name}-centred inertial`,
+  helio: 'Heliocentric ecliptic J2000',
+};
 
 /**
  * The 3D engine. Plain TypeScript, independent of React: it owns the WebGL
- * renderer and the animation loop, and publishes telemetry to the Zustand store.
+ * renderer, the float64 universe model and camera, the layer stack and the
+ * animation loop, and publishes telemetry to the Zustand store.
  */
 export class Engine {
   readonly renderer: WebGLRenderer;
+  readonly clock = new SimClock();
+  readonly universe = new Universe();
+  readonly camera = new UniverseCamera();
+  readonly layered: LayeredRenderer;
+  readonly input: InputManager;
+  readonly nav: NavWorld;
+  readonly orbit: OrbitController;
+  quality: QualitySettings = QUALITY_PRESETS.high;
+
+  readonly earthLayer: EarthLayer;
+  readonly solarLayer: SolarSystemLayer;
+  readonly starsLayer: StarsLayer;
+  readonly extragalacticLayer: ExtragalacticLayer;
+
   private running = false;
   private lastTime = 0;
-  private frame = 0;
+  private telemetryTimer = 0;
+  private fpsAccum = { frames: 0, time: 0 };
+  private prevRel = new Vector3();
+  private prevRelBody = '';
+  private speed = 0;
+  private width = 1;
+  private height = 1;
+  private pixelRatio = 1;
 
   constructor(readonly canvas: HTMLCanvasElement) {
-    this.renderer = new WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
+    this.renderer = new WebGLRenderer({
+      canvas,
+      antialias: true,
+      logarithmicDepthBuffer: true,
+      powerPreference: 'high-performance',
+      stencil: false,
+    });
     this.renderer.setClearColor(0x000000, 1);
+    this.renderer.outputColorSpace = SRGBColorSpace;
+    this.renderer.toneMapping = NoToneMapping;
+
+    this.universe.update(this.clock.astro);
+
+    // Layers, far → near
+    this.extragalacticLayer = new ExtragalacticLayer();
+    this.starsLayer = new StarsLayer();
+    this.solarLayer = new SolarSystemLayer(this.universe.bodies, this.quality.sphereSegments);
+    this.earthLayer = new EarthLayer();
+    this.earthLayer.addAtGeodetic(createPrecisionFixture(), 43.6426, -79.3871, 76);
+    this.layered = new LayeredRenderer(this.renderer);
+    for (const l of this.layers) this.layered.add(l);
+
+    // Navigation
+    this.nav = new NavWorld(this.universe, this.camera);
+    this.orbit = new OrbitController(this.nav);
+    this.input = new InputManager(canvas);
+    this.input.handler = this.orbit;
+
+    this.setInitialView();
     this.resize();
     window.addEventListener('resize', this.resize);
+  }
+
+  get layers(): Layer[] {
+    return [this.extragalacticLayer, this.starsLayer, this.solarLayer, this.earthLayer];
+  }
+
+  /** Start: Earth orbit, 20 000 km above Toronto, looking at Earth. */
+  setInitialView(): void {
+    this.camera.anchor = { body: 'earth', rotating: true };
+    this.lookAtEarthFrom(43.6426, -79.3871, 20_000_000);
+  }
+
+  /** Places the camera above a geodetic point looking straight down, north up. */
+  lookAtEarthFrom(lat: number, lon: number, altitude: number): void {
+    this.setEarthView(lat, lon, altitude, 0, -90);
+  }
+
+  /**
+   * Earth-fixed camera at a geodetic position with heading (deg from north,
+   * clockwise) and pitch (deg, −90 = straight down, 0 = horizon).
+   */
+  setEarthView(lat: number, lon: number, altitude: number, heading: number, pitch: number): void {
+    this.camera.setAnchor(this.universe, { body: 'earth', rotating: true });
+    geodeticToEcef(lat, lon, altitude, this.camera.position);
+    const enu = enuToEcefMatrix(lat, lon).elements;
+    const east = new Vector3(enu[0], enu[1], enu[2]);
+    const north = new Vector3(enu[3], enu[4], enu[5]);
+    const up = new Vector3(enu[6], enu[7], enu[8]);
+    const h = (heading * Math.PI) / 180;
+    const p = (pitch * Math.PI) / 180;
+    const horiz = north.clone().multiplyScalar(Math.cos(h)).addScaledVector(east, Math.sin(h));
+    const fwd = horiz.clone().multiplyScalar(Math.cos(p)).addScaledVector(up, Math.sin(p));
+    // Camera up: the horizontal heading direction when looking straight down, else local up.
+    this.camera.lookDirection(fwd, Math.abs(pitch) > 89.9 ? horiz : up);
+    this.orbit.stop();
   }
 
   start(): void {
@@ -33,21 +140,124 @@ export class Engine {
   dispose(): void {
     this.stop();
     window.removeEventListener('resize', this.resize);
+    this.input.dispose();
+    for (const l of this.layers) l.dispose();
     this.renderer.dispose();
   }
 
   private resize = (): void => {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.setSize(w, h, false);
+    this.width = window.innerWidth;
+    this.height = window.innerHeight;
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio);
+    this.renderer.setPixelRatio(this.pixelRatio);
+    this.renderer.setSize(this.width, this.height, false);
+    this.nav.width = this.width;
+    this.nav.height = this.height;
   };
+
+  private frameContext(dt: number): FrameContext {
+    const w = this.width * this.pixelRatio;
+    const h = this.height * this.pixelRatio;
+    const fovRad = (this.camera.fovY * Math.PI) / 180;
+    return {
+      time: this.clock.astro,
+      dt,
+      universe: this.universe,
+      camera: this.camera,
+      width: w,
+      height: h,
+      aspect: this.width / this.height,
+      fovY: this.camera.fovY,
+      pixelsPerRadian: h / 2 / Math.tan(fovRad / 2),
+      pixelRatio: this.pixelRatio,
+      quality: this.quality,
+    };
+  }
 
   private tick = (now: number): void => {
     const dt = Math.min((now - this.lastTime) / 1000, 0.1);
     this.lastTime = now;
-    this.frame++;
-    this.renderer.clear();
-    if (this.frame % 30 === 0) useStore.getState().setFps(dt > 0 ? 1 / dt : 0);
+
+    // 1. time & universe
+    this.clock.tick(dt);
+    this.universe.update(this.clock.astro);
+
+    // 2. navigation (anchor frame)
+    this.orbit.update(dt, this.input.keys);
+
+    // 3. re-anchor if needed (preserves absolute pose)
+    const anchor = this.camera.chooseAnchor(this.universe);
+    this.camera.setAnchor(this.universe, anchor);
+    this.camera.updateDerived(this.universe);
+
+    // 4. layers
+    const ctx = this.frameContext(dt);
+    for (const l of this.layers) l.update(ctx);
+    this.layered.render(null);
+
+    // 5. telemetry
+    this.measureSpeed(dt);
+    this.fpsAccum.frames++;
+    this.fpsAccum.time += dt;
+    this.telemetryTimer += dt;
+    if (this.telemetryTimer >= TELEMETRY_INTERVAL) {
+      this.telemetryTimer = 0;
+      this.publishTelemetry();
+    }
   };
+
+  private measureSpeed(dt: number): void {
+    const nearest = this.nav.focusBody();
+    // Ground speed in the body's rotating frame when Earth-fixed, else inertial.
+    const rel = this.camera.relativeTo(this.universe, nearest.body, new Vector3());
+    if (this.camera.anchor.rotating) rel.applyMatrix3(nearest.body.inverseRotation);
+    if (this.prevRelBody === nearest.body.id && dt > 0) {
+      const v = rel.distanceTo(this.prevRel) / dt;
+      this.speed = this.speed * 0.8 + v * 0.2;
+    }
+    this.prevRel.copy(rel);
+    this.prevRelBody = nearest.body.id;
+  }
+
+  private publishTelemetry(): void {
+    const cam = this.camera;
+    const nearest = this.nav.focusBody();
+    const earth = this.universe.get('earth');
+    const distEarth = cam.relativeTo(this.universe, earth, new Vector3()).length();
+    const distSun = cam.helio.length();
+    const geo = distEarth < earth.radius * 30 ? ecefToGeodetic(cam.ecef) : null;
+    let frame: string;
+    if (cam.anchor.body === 'earth' && cam.anchor.rotating) frame = FRAME_LABELS.ecef;
+    else if (cam.anchor.body === 'sun') frame = FRAME_LABELS.helio;
+    else frame = FRAME_LABELS.inertial(this.universe.get(cam.anchor.body).def.name);
+
+    // Heading / pitch relative to the nearest body's local horizon
+    const up = this.nav.upAt(nearest.body, cam.position, new Vector3());
+    const north = this.nav.northAxis(nearest.body, new Vector3());
+    const fwd = cam.forward(new Vector3());
+    const pitch = (Math.asin(Math.max(-1, Math.min(1, fwd.dot(up)))) * 180) / Math.PI;
+    const east = new Vector3().crossVectors(north, up).normalize();
+    const northH = new Vector3().crossVectors(up, east).normalize();
+    // Use camera up when looking straight down
+    const hdgVec = Math.abs(pitch) > 80 ? cam.up(new Vector3()) : fwd;
+    const heading = ((Math.atan2(hdgVec.dot(east), hdgVec.dot(northH)) * 180) / Math.PI + 360) % 360;
+
+    const fps = this.fpsAccum.time > 0 ? this.fpsAccum.frames / this.fpsAccum.time : 0;
+    this.fpsAccum = { frames: 0, time: 0 };
+    useStore.getState().setTelemetry({
+      altitude: nearest.altitude,
+      nearestBody: nearest.body.def.name,
+      frame,
+      lat: geo?.lat ?? null,
+      lon: geo?.lon ?? null,
+      heading,
+      pitch,
+      speed: this.speed,
+      distanceFromEarth: distEarth,
+      distanceFromSun: distSun,
+      fps,
+      layers: this.layered.drawnLayers,
+      simTime: this.clock.ms,
+    });
+  }
 }

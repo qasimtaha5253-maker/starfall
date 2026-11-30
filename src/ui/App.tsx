@@ -1,11 +1,29 @@
 import { useStore } from '../state/store';
+import { formatDistanceString, formatSpeedString } from '../engine/units';
 
+/** Minimal Phase-1 readout; the full sci-fi HUD arrives in Phase 8. */
 export function App() {
-  const fps = useStore((s) => s.fps);
+  const t = useStore((s) => s.telemetry);
   return (
     <div className="hud">
       <div className="hud-logo">STARFALL</div>
-      <div className="hud-fps mono">{fps.toFixed(0)} fps</div>
+      <div className="hud-debug mono">
+        <div>ALT {formatDistanceString(t.altitude)}</div>
+        <div>SPD {formatSpeedString(t.speed)}</div>
+        <div>REF {t.nearestBody}</div>
+        <div>FRM {t.frame}</div>
+        {t.lat !== null && t.lon !== null && (
+          <div>
+            {t.lat.toFixed(4)}°, {t.lon.toFixed(4)}°
+          </div>
+        )}
+        <div>
+          HDG {t.heading.toFixed(0)}° PIT {t.pitch.toFixed(0)}°
+        </div>
+        <div>
+          {t.fps.toFixed(0)} fps · {t.layers} layers
+        </div>
+      </div>
     </div>
   );
 }

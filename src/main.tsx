@@ -9,6 +9,7 @@ const canvas = document.getElementById('starfall-canvas') as HTMLCanvasElement;
 const engine = new Engine(canvas);
 setEngine(engine);
 engine.start();
+if (import.meta.env.DEV) (window as unknown as { __starfall: Engine }).__starfall = engine;
 
 createRoot(document.getElementById('ui-root')!).render(
   <StrictMode>
