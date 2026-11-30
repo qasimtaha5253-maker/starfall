@@ -203,12 +203,13 @@ export class GalaxyLayer extends Layer {
           } else if (k == 3) {
             // planetary nebula: ring
             a = exp(-pow((r - 0.6) / 0.18, 2.0)) + 0.15 * exp(-r * r * 30.0);
-          } else if (k == 1 || k == 5) {
-            // clusters: sparkle of stars (+ diffuse core for globulars)
-            vec2 g = floor(d * (k == 5 ? 18.0 : 9.0));
-            float s = step(k == 5 ? 0.82 : 0.93, h(g)) * smoothstep(1.0, 0.0, r);
-            float core = k == 5 ? exp(-r * r * 6.0) * 0.7 : 0.08 * exp(-r * r * 3.0);
-            a = s + core;
+          } else if (k == 1) {
+            // Open clusters: their member stars are already in the HYG field;
+            // only a faint diffuse glow marks them.
+            a = 0.06 * exp(-r * r * 3.0);
+          } else if (k == 5) {
+            // Globular clusters: smooth, centrally concentrated glow (King-like).
+            a = 0.55 / (1.0 + r * r * 40.0) * smoothstep(1.0, 0.6, r);
           } else if (k == 4) {
             a = 0.25 * smoothstep(1.0, 0.3, r) * n2(d * 4.0);
           } else {
@@ -273,8 +274,13 @@ export class GalaxyLayer extends Layer {
     // Inside: baked backdrop; outside: particle model.
     this.interior = logFadeOut(dSun, 1_500, 9_000);
     this.exterior = logFadeIn(dSun, 2_500, 16_000) * logFadeOut(dGc, 4e6, 8e6);
-    const sky = 1 - 0.97 * ctx.skyBrightness;
-    this.active = this.interior > 0.001 || this.exterior > 0.001 || this.objects.length > 0;
+    const sky = 1 - ctx.skyBrightness;
+    const objectsOpacity = sky * logFadeOut(dSun, 40_000, 200_000);
+    this.active =
+      ctx.skyVisible &&
+      (this.interior * sky > 0.003 ||
+        this.exterior > 0.001 ||
+        (this.objects.length > 0 && objectsOpacity > 0.003));
     if (!this.active) return;
 
     const ppr = ctx.pixelsPerRadian;
@@ -291,7 +297,7 @@ export class GalaxyLayer extends Layer {
     if (this.starPoints) this.starPoints.visible = this.exterior > 0.001;
     if (this.dustPoints) this.dustPoints.visible = this.exterior > 0.001;
     this.objectMat.uniforms.uPPR.value = ppr;
-    this.objectMat.uniforms.uOpacity.value = sky * logFadeOut(dSun, 40_000, 200_000);
+    this.objectMat.uniforms.uOpacity.value = objectsOpacity;
     this.syncCamera(ctx, cam.quatGal, 1e-6, 5e7);
   }
 

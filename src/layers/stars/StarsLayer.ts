@@ -123,14 +123,16 @@ export class StarsLayer extends Layer {
     _offset.copy(SUN_GALACTIC_LY).sub(cam.galactic);
     const dSun = _offset.length();
     this.fade = 1 - smooth(8_000, 40_000, dSun);
-    this.active = this.fade > 0.001 && this.points !== null;
+    const skyFade = 1 - ctx.skyBrightness;
+    // Skip entirely in a bright daytime sky or when only ground is in view.
+    this.active = this.fade * skyFade > 0.004 && ctx.skyVisible && this.points !== null;
     if (!this.active || !this.points) return;
     this.points.position.copy(_offset);
     // Catalogue is sorted brightest-first, so quality tiers just draw a prefix.
     this.points.geometry.setDrawRange(0, Math.ceil(this.count * ctx.quality.starFraction));
     const u = this.material.uniforms;
     u.uPixelRatio.value = ctx.pixelRatio;
-    u.uFade.value = this.fade * (1 - 0.985 * ctx.skyBrightness);
+    u.uFade.value = this.fade * skyFade;
     this.syncCamera(ctx, cam.quatGal, 1e-9, 1e6);
   }
 }

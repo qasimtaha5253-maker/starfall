@@ -8,8 +8,17 @@ import {
   Mesh,
   ShaderMaterial,
   Vector3,
+  WebGLRenderTarget,
+  HalfFloatType,
+  LinearFilter,
+  RepeatWrapping,
+  ClampToEdgeWrapping,
+  Scene,
+  OrthographicCamera,
+  PlaneGeometry,
   type Texture,
   type Matrix3,
+  type WebGLRenderer,
 } from 'three';
 import { loadTexture } from '../../data/assets';
 import { WGS84_A, WGS84_B } from '../../engine/frames';
@@ -52,6 +61,20 @@ export class EarthGlobe {
   private readonly surfaceMat: ShaderMaterial;
   private readonly cloudMat: ShaderMaterial;
   private readonly atmosMat: ShaderMaterial;
+  /** Sky look-up texture used while the camera is inside the atmosphere. */
+  private readonly lutTarget = new WebGLRenderTarget(256, 128, {
+    type: HalfFloatType,
+    depthBuffer: false,
+    minFilter: LinearFilter,
+    magFilter: LinearFilter,
+    wrapS: RepeatWrapping,
+    wrapT: ClampToEdgeWrapping,
+  });
+  private readonly lutScene = new Scene();
+  private readonly lutCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private readonly lutMat: ShaderMaterial;
+  /** True while the sky LUT is in use (camera below the top of the atmosphere). */
+  private useLut = false;
   ready = false;
   /** 0..1 cloud visibility (fades out as 3D tiles take over). */
   cloudOpacity = 1;
@@ -69,14 +92,19 @@ export class EarthGlobe {
       },
       vertexShader: /* glsl */ `
         ${LOGDEPTH_VERT_PARS}
+        ${ATMOSPHERE_GLSL}
         uniform vec3 uCamBody;
         varying vec3 vNormalBody;
         varying vec3 vPosBody;
         varying vec2 vUv;
+        varying vec3 vSunCol;
         void main() {
           vNormalBody = normal;
           vPosBody = position;
           vUv = uv;
+          // Sunlight reddening through the atmosphere varies slowly: per vertex.
+          vec3 planetPos = position * vec3(1.0, 1.0, ${Z_SCALE.toFixed(8)});
+          vSunCol = sunTransmittance(planetPos + normalize(planetPos) * 0.05);
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
           ${LOGDEPTH_VERT}
         }
@@ -95,6 +123,7 @@ export class EarthGlobe {
         varying vec3 vNormalBody;
         varying vec3 vPosBody;
         varying vec2 vUv;
+        varying vec3 vSunCol;
         void main() {
           ${LOGDEPTH_FRAG}
           vec3 n = normalize(vNormalBody);
@@ -105,8 +134,7 @@ export class EarthGlobe {
           float water = uHasTex > 0.5 ? texture2D(uWater, vUv).r : 0.0;
           float cloud = uHasTex > 0.5 ? smoothstep(0.08, 0.9, texture2D(uClouds, vUv).r) : 0.0;
 
-          vec3 planetPos = vPosBody * vec3(1.0, 1.0, ${Z_SCALE.toFixed(8)});
-          vec3 sunCol = sunTransmittance(planetPos + normalize(planetPos) * 0.05);
+          vec3 sunCol = vSunCol;
           float diffuse = max(ndl, 0.0);
           vec3 lit = day * diffuse * sunCol * 2.0 * (1.0 - 0.45 * cloud);
 
@@ -129,10 +157,13 @@ export class EarthGlobe {
       uniforms: { ...u, uClouds: { value: null as Texture | null }, uCloudOpacity: { value: 1 } },
       vertexShader: /* glsl */ `
         ${LOGDEPTH_VERT_PARS}
+        ${ATMOSPHERE_GLSL}
         varying vec3 vNormalBody;
         varying vec3 vPosBody;
         varying vec2 vUv;
+        varying vec3 vSunCol;
         void main() {
+          vSunCol = sunTransmittance(position * vec3(1.0, 1.0, ${Z_SCALE.toFixed(8)}));
           vNormalBody = normal;
           vPosBody = position;
           vUv = uv;
@@ -149,14 +180,14 @@ export class EarthGlobe {
         varying vec3 vNormalBody;
         varying vec3 vPosBody;
         varying vec2 vUv;
+        varying vec3 vSunCol;
         void main() {
           ${LOGDEPTH_FRAG}
           float c = texture2D(uClouds, vUv).r;
           c = smoothstep(0.08, 0.9, c);
           vec3 n = normalize(vNormalBody);
           float ndl = dot(n, normalize(uSunDirBody));
-          vec3 planetPos = vPosBody * vec3(1.0, 1.0, ${Z_SCALE.toFixed(8)});
-          vec3 sunCol = sunTransmittance(planetPos);
+          vec3 sunCol = vSunCol;
           vec3 col = vec3(1.0) * sunCol * (max(ndl, 0.0) * 1.5 + 0.004);
           gl_FragColor = vec4(col * c, c * uCloudOpacity);
         }
@@ -167,7 +198,14 @@ export class EarthGlobe {
     });
 
     this.atmosMat = new ShaderMaterial({
-      uniforms: { ...u },
+      uniforms: {
+        ...u,
+        uUseLut: { value: 0 },
+        uSkyLut: { value: this.lutTarget.texture },
+        uLutEast: { value: new Vector3(1, 0, 0) },
+        uLutNorth: { value: new Vector3(0, 1, 0) },
+        uLutUp: { value: new Vector3(0, 0, 1) },
+      },
       defines: { STEPS: atmosphereSteps, LIGHT_STEPS: Math.max(3, Math.round(atmosphereSteps / 3)) },
       vertexShader: /* glsl */ `
         ${LOGDEPTH_VERT_PARS}
@@ -183,11 +221,25 @@ export class EarthGlobe {
         ${ATMOSPHERE_GLSL}
         uniform vec3 uCamPlanet;
         uniform float uOpacity;
+        uniform float uUseLut;
+        uniform sampler2D uSkyLut;
+        uniform vec3 uLutEast;
+        uniform vec3 uLutNorth;
+        uniform vec3 uLutUp;
         varying vec3 vPlanetPos;
         void main() {
           ${LOGDEPTH_FRAG}
           vec3 o = uCamPlanet;
           vec3 d = normalize(vPlanetPos - o);
+          if (uUseLut > 0.5) {
+            // Inside the atmosphere: look up the per-frame sky LUT (horizon-weighted).
+            float el = asin(clamp(dot(d, uLutUp), -1.0, 1.0));
+            float az = atan(dot(d, uLutEast), dot(d, uLutNorth));
+            vec2 uv = vec2(az / 6.2831853 + 0.5, 0.5 + 0.5 * sign(el) * sqrt(abs(el) / 1.5707963));
+            vec4 s = texture2D(uSkyLut, uv);
+            gl_FragColor = vec4(s.rgb * uOpacity, mix(1.0, s.a, uOpacity));
+            return;
+          }
           vec2 ta = raySphere(o, d, uAtmosRadius);
           if (ta.x > ta.y || ta.y < 0.0) discard;
           float t0 = max(ta.x, 0.0);
@@ -208,6 +260,46 @@ export class EarthGlobe {
       blendSrc: OneFactor,
       blendDst: SrcAlphaFactor,
     });
+
+    this.lutMat = new ShaderMaterial({
+      uniforms: {
+        ...u,
+        uLutEast: this.atmosMat.uniforms.uLutEast,
+        uLutNorth: this.atmosMat.uniforms.uLutNorth,
+        uLutUp: this.atmosMat.uniforms.uLutUp,
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+      `,
+      fragmentShader: /* glsl */ `
+        ${ATMOSPHERE_GLSL}
+        uniform vec3 uCamPlanet;
+        uniform vec3 uLutEast;
+        uniform vec3 uLutNorth;
+        uniform vec3 uLutUp;
+        varying vec2 vUv;
+        void main() {
+          float az = (vUv.x - 0.5) * 6.2831853;
+          float s = vUv.y * 2.0 - 1.0;
+          float el = sign(s) * s * s * 1.5707963;
+          vec3 d = normalize((uLutNorth * cos(az) + uLutEast * sin(az)) * cos(el) + uLutUp * sin(el));
+          vec3 o = uCamPlanet;
+          vec2 ta = raySphere(o, d, uAtmosRadius);
+          float t0 = max(ta.x, 0.0);
+          float t1 = max(ta.y, 0.0);
+          vec2 tp = raySphere(o, d, uPlanetRadius);
+          if (tp.x < tp.y && tp.x > 0.0) t1 = min(t1, tp.x);
+          vec4 sc = t1 > t0 ? scatter(o, d, t0, t1, 20, 6) : vec4(0.0, 0.0, 0.0, 1.0);
+          gl_FragColor = sc;
+        }
+      `,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const lutQuad = new Mesh(new PlaneGeometry(2, 2), this.lutMat);
+    lutQuad.frustumCulled = false;
+    this.lutScene.add(lutQuad);
 
     this.surface = new Mesh(createEllipsoidGeometry(A_KM, B_KM, segments, segments / 2), this.surfaceMat);
     this.clouds = new Mesh(
@@ -267,6 +359,18 @@ export class EarthGlobe {
       .normalize();
     u.uOpacity.value = opacity;
     this.surfaceMat.transparent = opacity < 0.999;
+    // Inside the atmosphere the sky is ray-marched once per frame into a small
+    // LUT instead of once per pixel (≈100× cheaper at street level).
+    const camPlanet = u.uCamPlanet.value;
+    this.useLut = camPlanet.length() < A_KM + ATMOSPHERE_RADIUS_KM * 0.9;
+    this.atmosMat.uniforms.uUseLut.value = this.useLut ? 1 : 0;
+    if (this.useLut) {
+      const up = this.atmosMat.uniforms.uLutUp.value.copy(camPlanet).normalize();
+      const east = this.atmosMat.uniforms.uLutEast.value.set(-up.y, up.x, 0);
+      if (east.lengthSq() < 1e-8) east.set(1, 0, 0);
+      east.normalize();
+      this.atmosMat.uniforms.uLutNorth.value.crossVectors(up, east).normalize();
+    }
     this.cloudMat.uniforms.uCloudOpacity.value = this.cloudOpacity * opacity;
     this.clouds.visible = this.cloudOpacity * opacity > 0.002;
     // Hide the cloud deck when the camera is below it (it would look like a ceiling).
@@ -274,7 +378,18 @@ export class EarthGlobe {
     if (alt < CLOUD_HEIGHT_KM * 2) this.clouds.visible = false;
   }
 
+  /** Renders the sky LUT if needed (call once per frame before the main render). */
+  renderLut(renderer: WebGLRenderer): void {
+    if (!this.useLut || !this.group.visible) return;
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.lutTarget);
+    renderer.render(this.lutScene, this.lutCamera);
+    renderer.setRenderTarget(prev);
+  }
+
   dispose(): void {
+    this.lutTarget.dispose();
+    this.lutMat.dispose();
     for (const m of [this.surface, this.clouds, this.atmosphere]) {
       m.geometry.dispose();
       (m.material as ShaderMaterial).dispose();

@@ -1,3 +1,4 @@
+import type { Matrix3 } from 'three';
 import { NoToneMapping, SRGBColorSpace, Vector3, WebGLRenderer } from 'three';
 import { useStore } from '../state/store';
 import { UniverseCamera } from './camera';
@@ -6,7 +7,8 @@ import { LayeredRenderer } from './LayeredRenderer';
 import { QUALITY_PRESETS, type QualitySettings, type QualityTier } from './quality';
 import { SimClock } from './time';
 import { Universe } from './Universe';
-import { ecefToGeodetic, enuToEcefMatrix, geodeticToEcef } from './frames';
+import { ecefToGeodetic, enuToEcefMatrix, geodeticToEcef, intersectRayEllipsoid } from './frames';
+import { smoothstep } from './lod';
 import { SolarSystemLayer } from '../layers/solar/SolarSystemLayer';
 import { StarsLayer, proceduralStars } from '../layers/stars/StarsLayer';
 import { loadStarCatalog, type StarCatalog } from '../data/stars';
@@ -25,11 +27,16 @@ import type { BodyId } from '../data/bodies';
 import { LabelOverlay, type LabelCandidate, type LabelKind } from '../ui/labels/LabelOverlay';
 import { GAL_TO_ECL, SUN_GALACTIC_LY, galacticLyToEclipticMeters } from './frames';
 import { apparentMagnitude } from './photometry';
-import { METERS_PER_LY } from './units';
+import { METERS_PER_KM, METERS_PER_LY } from './units';
 import { PostFX } from './PostFX';
 import { setMaxAnisotropy } from '../data/assets';
 
 const TELEMETRY_INTERVAL = 0.1; // s
+const _labelDir = new Vector3();
+const _skyRel = new Vector3();
+const _skyCorner = new Vector3();
+const _labelDir2 = new Vector3();
+const _labelOrigin = new Vector3();
 
 export type NavMode = 'orbit' | 'free' | 'tour';
 
@@ -83,6 +90,7 @@ export class Engine {
   private readonly labelCandidates: LabelCandidate[] = [];
   private readonly labelPool: LabelCandidate[] = [];
   private running = false;
+  private readonly governor = { ema: 1 / 60, scale: 1, cooldown: 3 };
   private lastTime = 0;
   private telemetryTimer = 0;
   private fpsAccum = { frames: 0, time: 0 };
@@ -316,10 +324,34 @@ export class Engine {
     this.renderer.dispose();
   }
 
+  /**
+   * Dynamic resolution: if the frame rate stays below ~52 fps the render scale
+   * drops (to at most half resolution); with headroom it climbs back.
+   */
+  private governResolution(dt: number): void {
+    const g = this.governor;
+    g.ema = g.ema * 0.95 + dt * 0.05;
+    g.cooldown -= dt;
+    if (g.cooldown > 0 || document.hidden) return;
+    const fps = 1 / Math.max(g.ema, 1e-3);
+    let next = g.scale;
+    if (fps < 52) next = Math.max(0.5, g.scale * 0.85);
+    else if (fps > 58.5 && g.scale < 1) next = Math.min(1, g.scale * 1.1);
+    if (next === g.scale) {
+      g.cooldown = 1;
+      return;
+    }
+    // Step down quickly, step up cautiously (each change reallocates buffers).
+    g.cooldown = next < g.scale ? 1.5 : 4;
+    g.scale = next;
+    this.resize();
+  }
+
   private resize = (): void => {
     this.width = window.innerWidth;
     this.height = window.innerHeight;
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio);
+    this.pixelRatio =
+      Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio) * this.governor.scale;
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(this.width, this.height, false);
     this.postfx.setSize(this.width, this.height);
@@ -344,7 +376,39 @@ export class Engine {
       pixelRatio: this.pixelRatio,
       quality: this.quality,
       skyBrightness: this.skyBrightness(),
+      skyVisible: this.skyVisible(),
     };
+  }
+
+  /**
+   * Whether any of the view frustum is above Earth's horizon (always true away
+   * from Earth). Uses the frustum's four corner rays against the horizon dip.
+   */
+  private skyVisible(): boolean {
+    const earth = this.universe.get('earth');
+    const rel = this.camera.relativeTo(this.universe, earth, _skyRel);
+    const r = rel.length();
+    const alt = r - earth.radius;
+    if (alt > 200_000) return true;
+    const up = rel.divideScalar(r);
+    const R = earth.polarRadius + Math.max(0, this.earthLayer.terrainHeight ?? 0);
+    const dip = Math.acos(Math.min(1, R / Math.max(r, R)));
+    const t = Math.tan(((this.camera.fovY / 2) * Math.PI) / 180);
+    const aspect = this.width / this.height;
+    let maxElev = -Infinity;
+    for (const [sx, sy] of [
+      [-1, 1],
+      [1, 1],
+      [-1, -1],
+      [1, -1],
+    ]) {
+      const d = _skyCorner
+        .set(sx * t * aspect, sy * t, -1)
+        .normalize()
+        .applyQuaternion(this.camera.quatEcl);
+      maxElev = Math.max(maxElev, Math.asin(Math.max(-1, Math.min(1, d.dot(up)))));
+    }
+    return maxElev > -dip - 0.02;
   }
 
   /** Daylight sky factor from the camera's altitude and the Sun's elevation. */
@@ -391,11 +455,14 @@ export class Engine {
       ? 1 - this.earthLayer.tilesWeight
       : 1;
     for (const l of this.layers) l.update(ctx);
+    this.postfx.setSkyBrightness(ctx.skyBrightness);
+    this.solarLayer.earthGlobe.renderLut(this.renderer);
     this.postfx.render(dt);
 
     this.updateLabels(ctx.skyBrightness);
 
     // 5. telemetry
+    this.governResolution(dt);
     this.measureSpeed(dt);
     this.fpsAccum.frames++;
     this.fpsAccum.time += dt;
@@ -495,7 +562,49 @@ export class Engine {
       this.labelPool[i] = c;
     }
     c.offsetPx = 0;
+    c.distance = Number.POSITIVE_INFINITY;
     return c;
+  }
+
+  /**
+   * Bodies that can hide labels this frame: every resolved body, as an
+   * ellipsoid in its own axes. Earth is inflated to the local terrain height so
+   * the horizon at street level is the real one, not sea level.
+   */
+  private labelOccluders(): { centre: Vector3; inv: Matrix3; a: number; b: number; id: string }[] {
+    const occ: { centre: Vector3; inv: Matrix3; a: number; b: number; id: string }[] = [];
+    if (!this.solarLayer.active) return occ;
+    for (const b of this.solarLayer.bodies) {
+      if (b.radiusPx < 1) continue;
+      const s = b.state;
+      let lift = 0;
+      if (s.id === 'earth') lift = Math.max(0, this.earthLayer.terrainHeight ?? 0);
+      occ.push({
+        id: s.id,
+        centre: b.relKm.clone().multiplyScalar(METERS_PER_KM), // camera → body, ecliptic m
+        inv: s.inverseRotation,
+        a: s.radius + lift,
+        b: s.polarRadius + lift,
+      });
+    }
+    return occ;
+  }
+
+  /** True if a label direction (ecliptic) is below the horizon or behind a body. */
+  private isOccluded(
+    c: LabelCandidate,
+    occ: { centre: Vector3; inv: Matrix3; a: number; b: number; id: string }[],
+  ): boolean {
+    if (occ.length === 0) return false;
+    const dir = _labelDir.copy(c.rel).normalize();
+    for (const o of occ) {
+      if (c.id === `body:${o.id}`) continue;
+      const origin = _labelOrigin.copy(o.centre).negate().applyMatrix3(o.inv);
+      const d = _labelDir2.copy(dir).applyMatrix3(o.inv);
+      const t = intersectRayEllipsoid(origin, d, o.a, o.b);
+      if (t >= 0 && t < (c.distance ?? Number.POSITIVE_INFINITY)) return true;
+    }
+    return false;
   }
 
   /** Gathers label candidates from bodies and named stars and updates the DOM overlay. */
@@ -503,6 +612,8 @@ export class Engine {
     const out = this.labelCandidates;
     out.length = 0;
     let n = 0;
+    // Space labels fade out as the daytime sky brightens (gone by sky ≈ 0.35).
+    const daylightFade = 1 - smoothstep(0.08, 0.35, skyBrightness);
     const ppr = this.height / 2 / Math.tan(((this.camera.fovY / 2) * Math.PI) / 180);
     if (this.solarLayer.active) {
       for (const b of this.solarLayer.bodies) {
@@ -521,12 +632,15 @@ export class Engine {
         c.kind = (def.kind === 'star' ? 'sun' : def.kind) as LabelKind;
         c.rel.copy(b.relKm);
         c.priority = def.kind === 'star' ? -100 : def.kind === 'moon' ? -20 : -50;
-        c.alpha = def.kind === 'moon' ? 0.8 : 1;
-        c.offsetPx = (b.radiusPx * this.pixelRatio) / this.pixelRatio;
+        // The Sun and the Moon stay labelled in daylight; other bodies fade with the sky.
+        const keep = def.id === 'sun' || def.id === 'moon';
+        c.alpha = (def.kind === 'moon' ? 0.8 : 1) * (keep ? 1 : daylightFade);
+        c.offsetPx = b.radiusPx;
+        c.distance = b.distance;
         out.push(c);
       }
     }
-    if (this.stars && this.starsLayer.active && skyBrightness < 0.4) {
+    if (this.stars && this.starsLayer.active && daylightFade > 0.01) {
       const camSun = this.camera.galactic.clone().sub(SUN_GALACTIC_LY);
       const limit = 1.6 + Math.max(0, Math.log2(50 / this.camera.fovY)) * 1.5;
       const pos = this.stars.positions;
@@ -541,7 +655,7 @@ export class Engine {
         c.kind = 'star';
         c.rel.copy(rel.applyMatrix3(GAL_TO_ECL));
         c.priority = mag;
-        c.alpha = Math.min(1, (limit - mag) / 0.8) * this.starsLayer.fade;
+        c.alpha = Math.min(1, (limit - mag) / 0.8) * this.starsLayer.fade * daylightFade;
         out.push(c);
       }
     }
@@ -562,14 +676,14 @@ export class Engine {
       c.kind = 'galaxy';
       c.rel.copy(g.position!).sub(camMly).applyMatrix3(GAL_TO_ECL);
       c.priority = Math.min(mag, 12 - Math.log2(rPx + 1) * 2) - 3;
-      c.alpha = Math.min(1, Math.max(0.35, 1 - (mag - 6) / 4));
+      c.alpha = Math.min(1, Math.max(0.35, 1 - (mag - 6) / 4)) * daylightFade;
       c.offsetPx = Math.min(rPx, 40);
       out.push(c);
     }
     // Notable objects (galactic frame, ly)
     const gl = this.galaxyLayer;
     const camGal = this.camera.galactic;
-    if (skyBrightness < 0.4) {
+    if (daylightFade > 0.01) {
       for (let i = 0; i < gl.objects.length; i++) {
         const o = gl.objects[i];
         const rel = o.position!.clone().sub(camGal);
@@ -582,7 +696,7 @@ export class Engine {
         c.kind = o.kind === 'open-cluster' || o.kind === 'globular' ? 'cluster' : 'nebula';
         c.rel.copy(rel.applyMatrix3(GAL_TO_ECL));
         c.priority = 4 - Math.log2(ang + 1);
-        c.alpha = 0.85;
+        c.alpha = 0.85 * daylightFade;
         c.offsetPx = Math.min(ang / 2, 30);
         out.push(c);
       }
@@ -598,6 +712,11 @@ export class Engine {
       c.alpha = Math.min(1, gl.distanceFromSun / 10_000 + 0.3) * (1 - ex.milkyWayImpostor * 0.8);
       out.push(c);
     }
+    // Hide anything below the horizon or behind a planet/moon.
+    const occ = this.labelOccluders();
+    let w = 0;
+    for (const c of out) if (!this.isOccluded(c, occ)) out[w++] = c;
+    out.length = w;
     this.labels.update(out, this.camera.quatEcl, this.width, this.height, this.camera.fovY);
   }
 

@@ -246,10 +246,10 @@ export class ExtragalacticLayer extends Layer {
 
   update(ctx: FrameContext): void {
     const cam = ctx.camera.extragalactic;
-    this.active = this.mesh !== null;
-    if (!this.mesh || !this.sprites) return;
+    const sky = 1 - ctx.skyBrightness;
+    this.active = this.mesh !== null && ctx.skyVisible && sky > 0.004;
+    if (!this.active || !this.mesh || !this.sprites) return;
     const fade = this.mesh.geometry.getAttribute('aFade') as InstancedBufferAttribute;
-    const sky = 1 - 0.98 * ctx.skyBrightness;
     const dGcMly = cam.length();
     for (let i = 0; i < this.galaxies.length; i++) {
       const g = this.galaxies[i];

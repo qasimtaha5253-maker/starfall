@@ -25,4 +25,9 @@ export interface FrameContext {
    * night). Point sources fade as it rises, like stars in daylight.
    */
   skyBrightness: number;
+  /**
+   * False when nothing beyond the atmosphere can be seen (e.g. looking down at
+   * the ground from low altitude); far layers skip themselves entirely.
+   */
+  skyVisible: boolean;
 }

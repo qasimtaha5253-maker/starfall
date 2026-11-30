@@ -17,6 +17,8 @@ export interface LabelCandidate {
   alpha: number;
   /** Optional pixel offset of the label from the anchor (e.g. a resolved planet's radius). */
   offsetPx?: number;
+  /** Distance from the camera in metres (Infinity for stars, galaxies…), for occlusion. */
+  distance?: number;
 }
 
 interface LabelEl {

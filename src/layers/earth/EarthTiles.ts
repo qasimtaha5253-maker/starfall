@@ -45,7 +45,9 @@ const TILE_UNIFORMS = {
   uCamUp: { value: new Vector3(0, 0, 1) },
   uCamAlt: { value: 0 },
   uHazeColor: { value: new Color(0.45, 0.62, 0.92) },
-  uExposure: { value: 1.25 },
+  uExposure: { value: 1.0 },
+  /** 0..1 strength of the added aerial perspective (grows with altitude). */
+  uHazeScale: { value: 1 },
 };
 
 const TILE_FRAG_PARS = /* glsl */ `
@@ -56,6 +58,7 @@ uniform vec3 uCamUp;
 uniform float uCamAlt;
 uniform vec3 uHazeColor;
 uniform float uExposure;
+uniform float uHazeScale;
 varying vec3 vSfWorld;
 float sfBayer(vec2 p) {
   // 4x4 ordered dither in [0,1)
@@ -80,14 +83,18 @@ const TILE_FRAG_MAIN = /* glsl */ `
   float sfElev = dot(sfUp, uSunDirEcef);
   float sfDay = smoothstep(-0.10, 0.10, sfElev);
   vec3 sfTint = mix(vec3(1.0, 0.6, 0.38), vec3(1.0), smoothstep(0.02, 0.3, sfElev));
-  float sfSun = mix(0.45, 1.0, smoothstep(0.0, 0.5, sfElev));
+  float sfSun = mix(0.72, 1.0, smoothstep(0.0, 0.45, sfElev));
   vec3 sfCol = gl_FragColor.rgb * uExposure * mix(vec3(0.012, 0.016, 0.03), sfTint * sfSun, sfDay);
-  // Aerial perspective (Rayleigh + a little Mie), metres
+  // Aerial perspective, metres. Photogrammetry already contains real haze, so
+  // near the ground only distant terrain gets a little extra; from orbit the
+  // full column is applied so tiles match the globe's atmosphere at hand-over.
   float sfDist = length(vSfWorld);
   float sfH = max(uCamAlt + dot(vSfWorld, uCamUp), 0.0);
   float sfOdR = sfOpticalDepth(max(uCamAlt, 0.0), sfH, sfDist, 8000.0);
   float sfOdM = sfOpticalDepth(max(uCamAlt, 0.0), sfH, sfDist, 1200.0);
-  vec3 sfExt = exp(-(vec3(5.8e-6, 13.5e-6, 33.1e-6) * sfOdR + 4e-6 * sfOdM));
+  float sfNear = smoothstep(2000.0, 40000.0, sfDist);
+  float sfScale = uHazeScale * mix(sfNear, 1.0, smoothstep(0.15, 0.6, uHazeScale));
+  vec3 sfExt = exp(-(vec3(5.8e-6, 13.5e-6, 33.1e-6) * sfOdR + 2e-6 * sfOdM) * sfScale);
   vec3 sfIn = uHazeColor * sfDay * (1.0 - sfExt);
   gl_FragColor.rgb = sfCol * sfExt + sfIn;
 `;
@@ -193,6 +200,9 @@ export class EarthTiles {
     u.uSunDirEcef.value.copy(sunDirEcef);
     const day = Math.max(0, Math.min(1, (camUp.dot(sunDirEcef) + 0.1) / 0.3));
     u.uHazeColor.value.setRGB(0.12 * day + 0.005, 0.17 * day + 0.006, 0.28 * day + 0.01);
+    // ≈0.12 at street level → 1 from ~400 km up (log-scaled with altitude).
+    const t = Math.min(1, Math.max(0, Math.log(Math.max(camAlt, 1) / 3000) / Math.log(400_000 / 3000)));
+    u.uHazeScale.value = 0.12 + 0.88 * t * t;
     this.tiles.setResolutionFromRenderer(camera, renderer);
     this.tiles.update();
   }
