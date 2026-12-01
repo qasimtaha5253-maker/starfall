@@ -17,6 +17,7 @@ is printed in the build log and in the browser console.
 | Sun, Mercury, Venus (atmosphere), Mars, Jupiter, Saturn, Saturn's rings, Uranus, Neptune (`textures/planets/*`) | Solar System Scope — <https://www.solarsystemscope.com/textures/> (based on NASA mission data) | CC BY 4.0 — © Solar System Scope (INOVE) |
 | Milky Way all-sky backdrop (`textures/sky/milkyway.jpg`) | ESA Gaia DR2 all-sky map, "Gaia's sky in colour", equirectangular galactic projection. **ESA/Gaia/DPAC.** Acknowledgement: A. Moitinho / A. F. Silva / M. Barros / C. Barata, University of Lisbon, Portugal; H. Savietto, Fork Research, Portugal. | CC BY-SA 3.0 IGO |
 | Photorealistic 3D Tiles | Google Maps Platform — Map Tiles API | Google Maps Platform Terms; attribution shown in-app |
+| Street View panoramas | Google Maps Platform — Map Tiles API (Street View tiles and metadata) | Google Maps Platform Terms; "Google Maps", the panorama's copyright and a "Report a problem" link are shown in-app |
 | Fallback imagery (no Google key) | EOX IT Services GmbH — Sentinel-2 cloudless 2016 (contains modified Copernicus Sentinel data 2016) | CC BY 4.0 |
 
 Textures are resized and re-encoded (JPEG/PNG) at build time. The Gaia map is

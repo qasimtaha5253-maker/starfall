@@ -40,6 +40,7 @@ import { directionTarget, skyTarget, smallBodyTarget } from '../search/skyTarget
 import { cartesianToSpherical, raDecToEquatorial, EQJ_TO_GAL } from './frames';
 import { slugify, type ViewState } from '../state/deeplink';
 import { placeFraming, type PlaceKind } from '../search/placeFraming';
+import { StreetViewMode } from '../streetview/StreetViewMode';
 
 const TELEMETRY_INTERVAL = 0.1; // s
 const _labelDir = new Vector3();
@@ -49,7 +50,7 @@ const _labelDir2 = new Vector3();
 const _labelOrigin = new Vector3();
 const _markerPos = new Vector3();
 
-export type NavMode = 'orbit' | 'free' | 'tour';
+export type NavMode = 'orbit' | 'free' | 'tour' | 'streetview';
 
 /** Quality tier from `?quality=low|medium|high`, else a simple device heuristic. */
 function initialTier(): QualityTier {
@@ -93,6 +94,7 @@ export class Engine {
   readonly earthLayer: EarthLayer;
   readonly earthOverlay: EarthOverlayLayer;
   readonly earthLabels: EarthLabels;
+  readonly streetView: StreetViewMode;
   readonly solarLayer: SolarSystemLayer;
   readonly starsLayer: StarsLayer;
   readonly extragalacticLayer: ExtragalacticLayer;
@@ -157,6 +159,7 @@ export class Engine {
     });
     this.earthOverlay = new EarthOverlayLayer();
     this.earthLabels = new EarthLabels(this.earthLayer);
+    this.streetView = new StreetViewMode(this, import.meta.env.VITE_GOOGLE_MAPS_API_KEY || undefined);
     this.layered = new LayeredRenderer(this.renderer);
     for (const l of this.layers) this.layered.add(l);
     this.postfx = new PostFX(this.renderer, this.layered, this.quality);
@@ -185,6 +188,10 @@ export class Engine {
     });
     // Any user input cancels a flight cleanly (the camera stays where it is).
     this.input.onAnyInput = () => {
+      if (this.mode === 'streetview' && this.streetView.status === 'flying') {
+        this.streetView.exit(); // interrupting the drop cancels Street View
+        return;
+      }
       if (this.flight.active) {
         this.flight.cancel();
         this.onUserInterrupt?.();
@@ -497,6 +504,8 @@ export class Engine {
     this.nav.terrainHeight = this.earthLayer.terrainHeight;
     if (this.flight.active) {
       this.flight.update(dt);
+    } else if (this.mode === 'streetview') {
+      this.streetView.update(dt);
     } else if (this.mode === 'free') {
       this.free.update(dt, this.input.keys);
     } else {
@@ -516,6 +525,8 @@ export class Engine {
     const overlays = useStore.getState().overlays;
     this.earthOverlay.showBorders = overlays.borders;
     for (const l of this.layers) l.update(ctx);
+    // A fully faded-in Street View panorama hides everything else.
+    if (this.streetView.opaque) for (const l of this.layers) if (l !== this.earthOverlay) l.active = false;
     this.probePlaceGround(dt);
     this.postfx.setSkyBrightness(ctx.skyBrightness);
     this.solarLayer.earthGlobe.renderLut(this.renderer);
@@ -742,6 +753,10 @@ export class Engine {
 
   setMode(mode: NavMode): void {
     if (mode === this.mode) return;
+    if (this.mode === 'streetview') {
+      this.streetView.exit(); // leaves through leaveStreetViewMode()
+      return;
+    }
     this.mode = mode;
     this.orbit.stop();
     this.free.stop();
@@ -749,6 +764,35 @@ export class Engine {
     this.input.handler = mode === 'free' ? this.free : this.orbit;
     if (mode !== 'free' && document.pointerLockElement) document.exitPointerLock();
     useStore.getState().setMode(mode);
+  }
+
+  /** Street View takes over input (look around) and hides labels. */
+  enterStreetViewMode(): void {
+    this.orbit.stop();
+    this.free.stop();
+    this.free.enabled = false;
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.mode = 'streetview';
+    this.input.handler = this.streetView;
+    this.labels.visible = false;
+    useStore.getState().setMode('streetview');
+  }
+
+  leaveStreetViewMode(): void {
+    this.mode = 'orbit';
+    this.input.handler = this.orbit;
+    this.labels.visible = true;
+    useStore.getState().setMode('orbit');
+  }
+
+  /** Lat/lon of the ground at the centre of the view (within 30 km), if any. */
+  viewCentreOnEarth(): { lat: number; lon: number } | null {
+    const hit = this.nav.pickScreen(this.width / 2, this.height / 2);
+    if (!hit || hit.body.id !== 'earth' || hit.distance > 30_000) return null;
+    const toEcef = this.camera.bodyRotationInAnchor(this.universe, hit.body).transpose();
+    const centre = this.camera.bodyInAnchor(this.universe, hit.body, new Vector3());
+    const g = ecefToGeodetic(hit.point.clone().sub(centre).applyMatrix3(toEcef));
+    return { lat: g.lat, lon: g.lon };
   }
 
   /** Tap: select + fly to labelled objects/bodies; double-tap on Earth flies closer to that spot. */
@@ -811,7 +855,20 @@ export class Engine {
   }
 
   private onKey(e: KeyboardEvent): void {
-    if (e.code === 'KeyF' && !e.metaKey && !e.ctrlKey) this.setMode(this.mode === 'free' ? 'orbit' : 'free');
+    const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
+    if (e.code === 'KeyP' && plain) {
+      this.streetView.toggle();
+      return;
+    }
+    if (this.mode === 'streetview') {
+      if (e.code === 'Escape') this.streetView.exit();
+      else if (e.code === 'ArrowUp' || e.code === 'KeyW') this.streetView.step(0);
+      else if (e.code === 'ArrowDown' || e.code === 'KeyS') this.streetView.step(180);
+      else if (e.code === 'ArrowLeft' || e.code === 'KeyA') this.streetView.turn(-20);
+      else if (e.code === 'ArrowRight' || e.code === 'KeyD') this.streetView.turn(20);
+      return;
+    }
+    if (e.code === 'KeyF' && plain) this.setMode(this.mode === 'free' ? 'orbit' : 'free');
     else if (e.code === 'Escape') {
       if (this.flight.active) this.cancelFlight();
       else if (this.mode === 'free') this.setMode('orbit');
@@ -1079,5 +1136,14 @@ export class Engine {
     });
     useStore.getState().setAttribution(this.earthLayer.attribution());
     useStore.getState().setOsmVisible(this.earthLabels.osmVisible);
+    useStore
+      .getState()
+      .setStreetViewAvailable(
+        this.streetView.available &&
+          this.mode !== 'streetview' &&
+          geo !== null &&
+          geo.height < 40_000 &&
+          nearest.body.id === 'earth',
+      );
   }
 }

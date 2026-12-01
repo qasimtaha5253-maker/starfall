@@ -8,10 +8,12 @@ import { InfoPanel } from './InfoPanel';
 import { BookmarksDrawer } from './BookmarksDrawer';
 import { CreditsPanel } from './CreditsPanel';
 import { Toolbar } from './Toolbar';
+import { StreetViewButton, StreetViewHud } from './StreetView';
 
 /** Minimal Phase-1 readout; the full sci-fi HUD arrives in Phase 8. */
 export function App() {
   const t = useStore((s) => s.telemetry);
+  const streetView = useStore((s) => s.streetView.status !== 'off');
   return (
     <div className="hud">
       <div className="hud-logo">STARFALL</div>
@@ -22,9 +24,11 @@ export function App() {
       <BookmarksDrawer />
       <InfoPanel />
       <CreditsPanel />
+      <StreetViewButton />
+      <StreetViewHud />
       <FreeFlightControls />
       <ModeSwitcher />
-      <div className="hud-debug mono">
+      <div className="hud-debug mono" hidden={streetView}>
         <div>ALT {formatDistanceString(t.altitude)}</div>
         <div>SPD {formatSpeedString(t.speed)}</div>
         <div>REF {t.nearestBody}</div>

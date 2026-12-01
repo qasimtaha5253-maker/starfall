@@ -7,7 +7,9 @@ import { useStore } from '../state/store';
 export function Attribution() {
   const a = useStore((s) => s.attribution);
   const osm = useStore((s) => s.osmVisible);
-  if (!a && !osm) return null;
+  const sv = useStore((s) => s.streetView.status);
+  // In Street View the panorama's own attribution replaces the map credits.
+  if ((!a && !osm) || sv === 'on' || sv === 'loading' || sv === 'leaving') return null;
   return (
     <div className="attribution" role="contentinfo">
       {osm && (

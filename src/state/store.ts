@@ -29,6 +29,18 @@ export interface TilesAttribution {
   text: string;
 }
 
+export interface StreetViewUi {
+  status: 'off' | 'searching' | 'flying' | 'loading' | 'on' | 'leaving';
+  /** View heading (deg) — link arrows are drawn relative to it. */
+  heading: number;
+  links: { panoId: string; heading: number; text?: string }[];
+  copyright: string | null;
+  date: string | null;
+  reportLink: string | null;
+  address: string | null;
+  message: string | null;
+}
+
 export interface Overlays {
   borders: boolean;
   cities: boolean;
@@ -59,8 +71,8 @@ export interface StarfallState {
   selection: string | null;
   setSelection: (id: string | null) => void;
   /** Navigation mode. */
-  mode: 'orbit' | 'free' | 'tour';
-  setMode: (m: 'orbit' | 'free' | 'tour') => void;
+  mode: 'orbit' | 'free' | 'tour' | 'streetview';
+  setMode: (m: 'orbit' | 'free' | 'tour' | 'streetview') => void;
   /** Name of the flight destination while flying, else null. */
   flying: string | null;
   setFlying: (name: string | null) => void;
@@ -83,6 +95,13 @@ export interface StarfallState {
   setOsmVisible: (v: boolean) => void;
   layersOpen: boolean;
   setLayersOpen: (open: boolean) => void;
+  /** Street View mode UI state. */
+  streetView: StreetViewUi;
+  setStreetView: (s: StreetViewUi) => void;
+  setStreetViewHeading: (heading: number) => void;
+  /** Whether the pegman is offered (close enough to the ground, key present). */
+  streetViewAvailable: boolean;
+  setStreetViewAvailable: (v: boolean) => void;
   /** Short transient message ("Link copied"). */
   toast: string | null;
   showToast: (msg: string) => void;
@@ -139,6 +158,23 @@ export const useStore = create<StarfallState>()((set) => ({
   setOsmVisible: (osmVisible) => set((s) => (s.osmVisible === osmVisible ? s : { osmVisible })),
   layersOpen: false,
   setLayersOpen: (layersOpen) => set({ layersOpen }),
+  streetView: {
+    status: 'off',
+    heading: 0,
+    links: [],
+    copyright: null,
+    date: null,
+    reportLink: null,
+    address: null,
+    message: null,
+  },
+  setStreetView: (streetView) => set({ streetView }),
+  setStreetViewHeading: (heading) =>
+    set((s) =>
+      Math.abs(s.streetView.heading - heading) < 0.5 ? s : { streetView: { ...s.streetView, heading } },
+    ),
+  streetViewAvailable: false,
+  setStreetViewAvailable: (v) => set((s) => (s.streetViewAvailable === v ? s : { streetViewAvailable: v })),
   toast: null,
   showToast: (toast) => {
     set({ toast });

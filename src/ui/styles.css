@@ -1093,3 +1093,140 @@ button {
 .attribution a {
   color: rgba(255, 255, 255, 0.9);
 }
+
+/* ---------- Street View ---------- */
+.sv-button {
+  position: absolute;
+  right: calc(env(safe-area-inset-right) + 12px);
+  bottom: calc(env(safe-area-inset-bottom) + 92px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  color: #ffc83d;
+  cursor: pointer;
+  pointer-events: auto;
+  z-index: 8;
+}
+
+.sv-button:hover,
+.sv-button:focus-visible {
+  background: rgba(255, 200, 61, 0.15);
+  outline: none;
+}
+
+.sv-exit {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 62px);
+  left: calc(env(safe-area-inset-left) + 12px);
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 10px;
+  color: var(--text);
+  font: 500 13px var(--font-ui);
+  cursor: pointer;
+  pointer-events: auto;
+  z-index: 18;
+}
+
+.sv-info {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 110px);
+  left: calc(env(safe-area-inset-left) + 12px);
+  max-width: min(360px, calc(100vw - 24px));
+  padding: 8px 12px;
+  border-radius: 10px;
+  pointer-events: none;
+}
+
+.sv-address {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.sv-date {
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--hud-dim);
+}
+
+.sv-message {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.sv-links {
+  position: absolute;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom) + 150px);
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.sv-arrow {
+  position: absolute;
+  left: -26px;
+  top: -26px;
+  width: 52px;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.sv-arrow svg path {
+  fill: rgba(255, 255, 255, 0.92);
+  stroke: rgba(0, 0, 0, 0.45);
+  stroke-width: 1.5;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.7));
+}
+
+.sv-arrow:hover svg path,
+.sv-arrow:focus-visible svg path {
+  fill: #ffc83d;
+}
+
+.sv-attribution {
+  position: absolute;
+  right: calc(env(safe-area-inset-right) + 8px);
+  bottom: calc(env(safe-area-inset-bottom) + 6px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.9);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  pointer-events: auto;
+}
+
+.sv-attribution a {
+  color: #fff;
+}
+
+@media (max-width: 640px) {
+  .sv-exit span {
+    display: none;
+  }
+
+  .sv-exit {
+    top: calc(env(safe-area-inset-top) + 108px);
+  }
+
+  .sv-info {
+    top: calc(env(safe-area-inset-top) + 156px);
+  }
+}
