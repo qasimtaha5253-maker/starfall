@@ -1,4 +1,5 @@
 import type { Engine } from '../engine/Engine';
+import type { PinchUpdate } from '../nav/pinchGesture';
 import { smoothstep } from '../engine/lod';
 import type { DragButton, GestureHandler } from '../nav/InputManager';
 import { placeSpec } from '../nav/targets';
@@ -290,7 +291,8 @@ export class StreetViewMode implements GestureHandler {
 
   private lookBy(dx: number, dy: number): void {
     const h = this.engine.canvas.clientHeight || 1;
-    const degPerPx = this.fov / h;
+    // Fingers cover less of the panorama per swipe than a mouse: 1.5× on touch.
+    const degPerPx = (this.fov / h) * (this.engine.input.lastPointerType === 'touch' ? 1.5 : 1);
     this.heading = norm360(this.heading - dx * degPerPx);
     this.pitch = Math.max(-85, Math.min(85, this.pitch + dy * degPerPx));
     useStore.getState().setStreetViewHeading(this.heading);
@@ -300,9 +302,10 @@ export class StreetViewMode implements GestureHandler {
     if (this.status === 'on' || this.status === 'loading') this.lookBy(dx, dy);
   }
 
-  onPinch(_cx: number, _cy: number, scale: number, _rot: number, dx: number, dy: number): void {
-    this.fov = Math.max(MIN_FOV, Math.min(MAX_FOV, this.fov / Math.max(0.5, Math.min(2, scale))));
-    this.lookBy(dx, dy);
+  onPinch(u: PinchUpdate): void {
+    if (u.mode === 'zoom') {
+      this.fov = Math.max(MIN_FOV, Math.min(MAX_FOV, this.fov / Math.max(0.5, Math.min(2, u.scale))));
+    }
   }
 
   onZoom(amount: number): void {

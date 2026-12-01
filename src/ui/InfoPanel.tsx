@@ -86,7 +86,7 @@ export function InfoPanel() {
 
   return (
     <aside
-      className={`info-panel glass${expanded ? '' : ' compact'}`}
+      className={`info-panel panel${expanded ? '' : ' compact'}`}
       aria-label={`${target.name} information`}
     >
       <header className="info-head">

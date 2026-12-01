@@ -62,9 +62,13 @@ export function installViewportGuard(roots: HTMLElement[]): void {
       el.style.transform = tr;
     }
     // A layout scroll (e.g. after the keyboard closes) leaves fixed content offset: undo it.
-    if (vv.scale <= 1.01 && (window.scrollX !== 0 || window.scrollY !== 0)) window.scrollTo(0, 0);
+    // Not while typing: iOS scrolls to keep the focused input above the keyboard.
+    const typing = document.activeElement instanceof HTMLInputElement;
+    if (!typing && vv.scale <= 1.01 && (window.scrollX !== 0 || window.scrollY !== 0)) window.scrollTo(0, 0);
   };
   vv.addEventListener('resize', apply);
   vv.addEventListener('scroll', apply);
+  // Once the keyboard closes, settle any scroll it caused.
+  document.addEventListener('focusout', () => setTimeout(apply, 50));
   apply();
 }

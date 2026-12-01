@@ -56,7 +56,7 @@ export function BookmarksDrawer() {
   const items = useBookmarks((s) => s.items);
   if (!open) return null;
   return (
-    <aside className="drawer glass" aria-label="Bookmarks">
+    <aside className="drawer panel" aria-label="Bookmarks">
       <header className="drawer-head">
         <h2>Bookmarks</h2>
         <button

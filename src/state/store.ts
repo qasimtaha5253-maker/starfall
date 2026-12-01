@@ -142,7 +142,8 @@ export const useStore = create<StarfallState>()((set) => ({
   tourMenuOpen: false,
   setTourMenuOpen: (tourMenuOpen) => set({ tourMenuOpen }),
   bookmarksOpen: false,
-  setBookmarksOpen: (bookmarksOpen) => set({ bookmarksOpen }),
+  setBookmarksOpen: (bookmarksOpen) =>
+    set(bookmarksOpen ? { bookmarksOpen, layersOpen: false } : { bookmarksOpen }),
   creditsOpen: false,
   setCreditsOpen: (creditsOpen) => set({ creditsOpen }),
   overlays: loadOverlays(),
@@ -159,7 +160,7 @@ export const useStore = create<StarfallState>()((set) => ({
   osmVisible: false,
   setOsmVisible: (osmVisible) => set((s) => (s.osmVisible === osmVisible ? s : { osmVisible })),
   layersOpen: false,
-  setLayersOpen: (layersOpen) => set({ layersOpen }),
+  setLayersOpen: (layersOpen) => set(layersOpen ? { layersOpen, bookmarksOpen: false } : { layersOpen }),
   streetView: {
     status: 'off',
     heading: 0,

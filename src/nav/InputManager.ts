@@ -2,7 +2,7 @@
  * Unified pointer / touch / wheel / keyboard input. Converts raw DOM events
  * into high-level gestures for whichever controller is active.
  */
-import { PinchTracker } from './pinchGesture';
+import { PinchTracker, type PinchUpdate } from './pinchGesture';
 
 export type DragButton = 'primary' | 'secondary';
 
@@ -12,8 +12,8 @@ export interface GestureHandler {
   onDragStart?(button: DragButton, x: number, y: number): void;
   onDrag?(button: DragButton, x: number, y: number, dx: number, dy: number): void;
   onDragEnd?(button: DragButton): void;
-  /** Two-finger gesture deltas since the previous event. */
-  onPinch?(cx: number, cy: number, scale: number, rotation: number, dx: number, dy: number): void;
+  /** Two-finger gesture update (locked to one action once recognised). */
+  onPinch?(u: PinchUpdate): void;
   onPinchStart?(cx: number, cy: number): void;
   onPinchEnd?(): void;
   onTap?(x: number, y: number): void;
@@ -55,6 +55,8 @@ export class InputManager {
   /** Raw mouse movement callback (pointer lock / free-flight). */
   onMouseMove: ((dx: number, dy: number) => void) | null = null;
   onKeyDown: ((e: KeyboardEvent) => void) | null = null;
+  /** Pointer type of the latest press ('touch', 'mouse', 'pen'). */
+  lastPointerType = 'mouse';
 
   constructor(private readonly el: HTMLElement) {
     const on = <K extends keyof HTMLElementEventMap>(
@@ -88,6 +90,7 @@ export class InputManager {
   private pointerDown = (e: PointerEvent): void => {
     if (!this.enabled) return;
     this.any();
+    this.lastPointerType = e.pointerType || 'mouse';
     this.el.setPointerCapture(e.pointerId);
     this.pointers.set(e.pointerId, {
       x: e.clientX,
@@ -131,7 +134,7 @@ export class InputManager {
     if (!this.pinch || this.pointers.size < 2) return;
     const [a, b] = [...this.pointers.values()];
     const u = this.pinch.update(a, b);
-    this.handler?.onPinch?.(u.cx, u.cy, u.scale, u.rotation, u.panX, u.panY);
+    this.handler?.onPinch?.(u);
     this.any();
   };
 

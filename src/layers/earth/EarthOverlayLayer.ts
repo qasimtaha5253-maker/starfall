@@ -63,7 +63,8 @@ export class EarthOverlayLayer extends Layer {
         void main() {
           ${LOGDEPTH_FRAG}
           if (vAlpha < 0.004) discard;
-          vec3 c = vType < 0.5 ? vec3(0.62, 0.86, 1.0) : (vType < 1.5 ? vec3(1.0, 0.97, 0.9) : vec3(0.88, 0.9, 1.0));
+          // Soft, slightly muted tones (pure white lines read as harsh over imagery).
+          vec3 c = vType < 0.5 ? vec3(0.55, 0.78, 0.92) : (vType < 1.5 ? vec3(0.93, 0.9, 0.84) : vec3(0.8, 0.84, 0.92));
           gl_FragColor = vec4(c, vAlpha);
         }
       `,
@@ -126,9 +127,18 @@ export class EarthOverlayLayer extends Layer {
     // Countries and coasts from orbit down to ~15 km; provinces between ~20 km and ~5,000 km.
     const low = smoothstep(9_000, 30_000, alt);
     const far = 1 - smoothstep(60_000_000, 200_000_000, alt);
-    const coast = 0.5 * low * far;
-    const country = 0.85 * low * far;
-    const state = 0.45 * smoothstep(12_000, 40_000, alt) * (1 - smoothstep(3_000_000, 7_000_000, alt));
+    // From orbit the lines crowd a small disc: fade them as the globe shrinks
+    // on screen. GL lines are one render pixel wide, so when the render is
+    // upscaled to the screen (phones) they look thicker: compensate.
+    const discPx = (Math.atan(WGS84_A / Math.max(alt + WGS84_A, 1)) * ctx.pixelsPerRadian) / ctx.pixelRatio;
+    const crowd = 0.45 + 0.55 * smoothstep(150, 700, discPx);
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const thick = Math.sqrt(Math.min(1, Math.max(0.3, ctx.pixelRatio / dpr)));
+    const k = low * far * crowd * thick;
+    const coast = 0.42 * k;
+    const country = 0.6 * k;
+    const state =
+      0.35 * smoothstep(12_000, 40_000, alt) * (1 - smoothstep(3_000_000, 7_000_000, alt)) * thick;
     const borders = this.showBorders && this.lines !== null && coast + country + state > 0.004;
     const pano = this.panoRoot.children.some((c) => c.visible);
     this.active = borders || pano;
