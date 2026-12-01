@@ -1439,3 +1439,53 @@ button {
     max-height: min(52dvh, 420px);
   }
 }
+
+/* ---- Opening intro (markup and loading-state CSS in index.html) ---- */
+#ui-root,
+#labels-root {
+  transition: opacity 0.6s ease-out;
+}
+.intro-playing #ui-root,
+.intro-playing #labels-root {
+  opacity: 0;
+  pointer-events: none;
+}
+#intro canvas {
+  transition: opacity 0.9s ease-in;
+}
+#intro.intro-falling {
+  background: transparent;
+  transition: background-color 0.9s 0.1s ease-in;
+}
+#intro.intro-falling canvas {
+  opacity: 0;
+}
+#intro.intro-falling .intro-logo {
+  /* The logotype drops away toward Earth at the centre of the screen. */
+  animation: intro-logo-fall 1.5s cubic-bezier(0.5, 0, 0.75, 0) both;
+}
+#intro.intro-falling .intro-sub {
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+@keyframes intro-logo-fall {
+  from {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.05);
+    filter: blur(1px);
+  }
+}
+#intro.intro-fade,
+#intro.intro-skipped {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.6s ease-out;
+}
+#intro.intro-skipped {
+  transition-duration: 0.25s;
+}

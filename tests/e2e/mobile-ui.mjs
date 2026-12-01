@@ -85,9 +85,12 @@ for (const name of DEVICES) {
     await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   };
 
-  await page.goto(`${base}?quality=low`, { waitUntil: 'load', timeout: 120_000 });
+  await page.goto(`${base}?quality=low&diag`, { waitUntil: 'load', timeout: 120_000 });
+  // The opening intro plays on a first visit; it must fall into orbit and get out of the way.
+  if (!(await page.$('#intro'))) failures.push(`${name}: no opening intro on a first visit`);
+  await page.waitForSelector('#intro', { state: 'detached', timeout: 30_000 });
   await page.waitForSelector('.search', { timeout: 60_000 });
-  await page.waitForTimeout(3000);
+  await page.waitForTimeout(1500);
   await checkOverlay(page, `${name} start`);
 
   const fontSize = await page.evaluate(() =>

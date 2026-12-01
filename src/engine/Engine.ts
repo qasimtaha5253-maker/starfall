@@ -52,6 +52,7 @@ import { cartesianToSpherical, raDecToEquatorial, EQJ_TO_GAL } from './frames';
 import { slugify, type ViewState } from '../state/deeplink';
 import { placeFraming, type PlaceKind } from '../search/placeFraming';
 import { StreetViewMode } from '../streetview/StreetViewMode';
+import { IntroFall, START_VIEW } from '../nav/IntroFall';
 
 const IDENTITY3 = new Matrix3();
 const TELEMETRY_INTERVAL = 0.1; // s
@@ -62,7 +63,7 @@ const _labelDir2 = new Vector3();
 const _labelOrigin = new Vector3();
 const _markerPos = new Vector3();
 
-export type NavMode = 'orbit' | 'free' | 'tour' | 'streetview';
+export type NavMode = 'orbit' | 'free' | 'streetview';
 
 /** Phones and tablets: touch-first, small screen, tight GPU memory. */
 export const IS_MOBILE =
@@ -118,10 +119,12 @@ export class Engine {
   readonly nav: NavWorld;
   readonly orbit: OrbitController;
   readonly flight: FlyTo;
+  /** The opening fall into Earth orbit, while it plays. */
+  intro: IntroFall | null = null;
   readonly free: FreeFlight;
   readonly targets: TargetRegistry;
   mode: NavMode = 'orbit';
-  /** Called when a flight is cancelled by user input (tours listen to this). */
+  /** Called when a flight is cancelled by user input. */
   onUserInterrupt: (() => void) | null = null;
   quality: QualitySettings = mobileAdjusted(QUALITY_PRESETS[initialTier()]);
   /** Diagnostics (shown with ?diag): WebGL context losses and recoveries. */
@@ -387,7 +390,22 @@ export class Engine {
   /** Start: Earth orbit, 20 000 km above Toronto, looking at Earth. */
   setInitialView(): void {
     this.camera.anchor = { body: 'earth', rotating: true };
-    this.lookAtEarthFrom(43.6426, -79.3871, 20_000_000);
+    this.lookAtEarthFrom(START_VIEW.lat, START_VIEW.lon, START_VIEW.altitude);
+  }
+
+  /** Resolves once the Earth textures and the star / galaxy catalogues are in (or have failed). */
+  get assetsReady(): Promise<void> {
+    return Promise.all([this.catalogsReady, this.solarLayer.earthGlobe.whenReady]).then(() => undefined);
+  }
+
+  /**
+   * Places the camera at the start of the opening fall and holds it there
+   * until `intro.play()`; the fall ends exactly at the start view.
+   */
+  beginIntro(): IntroFall {
+    this.flight.cancel();
+    this.intro = new IntroFall(this);
+    return this.intro;
   }
 
   /** Places the camera above a geodetic point looking straight down, north up. */
@@ -577,7 +595,8 @@ export class Engine {
   }
 
   private tick = (now: number): void => {
-    const dt = Math.min((now - this.lastTime) / 1000, 0.1);
+    const rawDt = Math.max((now - this.lastTime) / 1000, 0);
+    const dt = Math.min(rawDt, 0.1);
     this.lastTime = now;
 
     // 1. time & universe
@@ -586,7 +605,10 @@ export class Engine {
 
     // 2. navigation (anchor frame)
     this.nav.terrainHeight = this.earthLayer.terrainHeight;
-    if (this.flight.active) {
+    if (this.intro) {
+      // Real time: the fall keeps its length even when frames are slow.
+      if (!this.intro.update(Math.min(rawDt, 0.5))) this.intro = null;
+    } else if (this.flight.active) {
       this.flight.update(dt);
     } else if (this.mode === 'streetview') {
       this.streetView.update(dt);

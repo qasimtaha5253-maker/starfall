@@ -4,10 +4,9 @@ import { useStore } from '../state/store';
 const MODES = [
   { id: 'orbit', label: 'Orbit' },
   { id: 'free', label: 'Free-flight' },
-  { id: 'tour', label: 'Tour' },
 ] as const;
 
-/** Orbit / Free-flight / Tour switcher (bottom centre). */
+/** Orbit / Free-flight switcher (bottom centre). */
 export function ModeSwitcher() {
   const mode = useStore((s) => s.mode);
   const flying = useStore((s) => s.flying);
@@ -28,9 +27,7 @@ export function ModeSwitcher() {
             role="tab"
             aria-selected={mode === m.id}
             className={mode === m.id ? 'active' : ''}
-            onClick={() =>
-              m.id === 'tour' ? useStore.getState().setTourMenuOpen(true) : getEngine().setMode(m.id)
-            }
+            onClick={() => getEngine().setMode(m.id)}
           >
             {m.label}
           </button>
