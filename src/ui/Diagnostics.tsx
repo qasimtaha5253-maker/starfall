@@ -6,7 +6,7 @@ const ENABLED = typeof location !== 'undefined' && new URLSearchParams(location.
 
 /**
  * On-screen diagnostics (`?diag`): resolution, GPU memory use, tile cache,
- * WebGL context losses, viewport zoom and the last UI error — so a phone
+ * WebGL context losses, viewport zoom, the recognised touch gesture and the last UI error — so a phone
  * screenshot is enough to see what went wrong.
  */
 export function Diagnostics() {
@@ -26,13 +26,14 @@ export function Diagnostics() {
           `tiles ${(e.earthLayer.tiles.cachedBytes / 1048576).toFixed(0)} MB`,
           `ctx lost ${e.diag.contextLost} · restored ${e.diag.contextRestored}${gl.isContextLost() ? ' · LOST NOW' : ''}`,
           `viewport ×${viewportInfo.scale.toFixed(2)} @${viewportInfo.offsetLeft.toFixed(0)},${viewportInfo.offsetTop.toFixed(0)}`,
+          `gesture ${e.input.gesture}`,
           mem ? `js heap ${(mem.usedJSHeapSize / 1048576).toFixed(0)} MB` : '',
           e.diag.lastError ? `last error: ${e.diag.lastError}` : '',
         ]
           .filter(Boolean)
           .join('\n'),
       );
-    }, 500);
+    }, 200);
     return () => clearInterval(id);
   }, []);
   if (!ENABLED) return null;

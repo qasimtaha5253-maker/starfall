@@ -112,3 +112,95 @@ describe('free flight near Earth', () => {
     expect(prev).toBeLessThan(10);
   });
 });
+
+describe('one-finger pan and two-finger tilt (phone feedback, round 3)', () => {
+  const tiltUpdate = (tiltPx: number, recognised = false) => ({
+    mode: 'tilt' as const,
+    recognised,
+    scale: 1,
+    rotation: 0,
+    tiltPx,
+    cx: 195,
+    cy: 500,
+  });
+
+  it('panning keeps the altitude constant', () => {
+    const t = setup(600, 30, -40);
+    const alt0 = t.alt();
+    t.orbit.onDragStart('primary', 195, 600);
+    for (let i = 1; i <= 20; i++) {
+      t.orbit.onDrag('primary', 195 + i * 8, 600 - i * 6, 8, -6);
+      t.cam.updateDerived(universe);
+    }
+    t.orbit.onDragEnd();
+    expect(Math.abs(t.alt() - alt0)).toBeLessThan(0.05);
+  });
+
+  it('a grab near the horizon does not rush across the ground', () => {
+    const t = setup(300, 0, -3); // looking almost at the horizon
+    const p0 = t.cam.position.clone();
+    t.orbit.onDragStart('primary', 195, 440); // just below the horizon: kilometres away
+    t.orbit.onDrag('primary', 195, 500, 0, 60);
+    t.cam.updateDerived(universe);
+    // 60 px of finger travel may move the camera a few hundred metres, not kilometres.
+    expect(t.cam.position.distanceTo(p0)).toBeLessThan(1_500);
+  });
+
+  it('a one-finger drag right after a pinch never zooms', () => {
+    const t = setup(2_000, 0, -60);
+    t.orbit.onPinchStart(195, 500);
+    t.orbit.onPinch({ mode: 'zoom', recognised: true, scale: 1.6, rotation: 0, tiltPx: 0, cx: 195, cy: 500 });
+    t.orbit.onPinchEnd(); // release inertia queued
+    t.orbit.onDragStart('primary', 195, 500);
+    const alt0 = t.alt();
+    for (let i = 0; i < 30; i++) {
+      t.orbit.update(1 / 60, new Set());
+      t.cam.updateDerived(universe);
+    }
+    expect(Math.abs(t.alt() - alt0)).toBeLessThan(0.5);
+  });
+
+  it('a cancelled one-finger drag (second finger arrived) puts the view back exactly', () => {
+    const t = setup(1_000, 20, -50);
+    const p0 = t.cam.position.clone();
+    const q0 = t.cam.quaternion.clone();
+    t.orbit.onDragStart('primary', 195, 500);
+    t.orbit.onDrag('primary', 230, 470, 35, -30);
+    expect(t.cam.position.distanceTo(p0)).toBeGreaterThan(1);
+    t.orbit.onDragCancel();
+    expect(t.cam.position.distanceTo(p0)).toBeLessThan(1e-9);
+    expect(t.cam.quaternion.angleTo(q0)).toBeLessThan(1e-6);
+  });
+
+  it('a two-finger tilt follows the fingers smoothly, level, and clamps at straight down / the horizon', () => {
+    const t = setup(3_000, 0, -60);
+    const p0 = t.pitchDeg();
+    t.orbit.onPinchStart(195, 500);
+    t.orbit.onPinch(tiltUpdate(0, true));
+    t.orbit.onPinch(tiltUpdate(-120)); // fingers up: toward the horizon
+    const steps: number[] = [];
+    for (let i = 0; i < 40; i++) {
+      t.orbit.update(1 / 60, new Set());
+      t.cam.updateDerived(universe);
+      steps.push(t.pitchDeg());
+      expect(Math.abs(t.roll())).toBeLessThan(1e-6);
+    }
+    const total = steps[steps.length - 1] - p0;
+    expect(total).toBeGreaterThan(20);
+    // Smooth: the first frame takes only part of it, and no frame jumps.
+    expect(steps[0] - p0).toBeLessThan(total * 0.45);
+    for (let i = 1; i < steps.length; i++)
+      expect(Math.abs(steps[i] - steps[i - 1])).toBeLessThan(total * 0.35);
+    // Far up: clamped near the horizon; far down: clamped at straight down.
+    t.orbit.onPinch(tiltUpdate(-2_000));
+    for (let i = 0; i < 90; i++) t.orbit.update(1 / 60, new Set());
+    t.cam.updateDerived(universe);
+    expect(t.pitchDeg()).toBeLessThan(2);
+    t.orbit.onPinch(tiltUpdate(4_000));
+    for (let i = 0; i < 120; i++) t.orbit.update(1 / 60, new Set());
+    t.cam.updateDerived(universe);
+    expect(t.pitchDeg()).toBeGreaterThan(-90.01);
+    expect(t.pitchDeg()).toBeLessThan(-85);
+    t.orbit.onPinchEnd();
+  });
+});
