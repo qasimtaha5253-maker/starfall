@@ -335,5 +335,31 @@ src/
   - Behind an opaque panorama all other layers are skipped.
   - Verified with mocked Map Tiles responses (synthetic N/E/S/W panorama) in
     headless Chromium; real imagery needs the production key.
+- **Phone fixes (post-Phase 7 feedback).**
+  - "UI disappears when zooming in" could not be reproduced in Chromium mobile
+    emulation (iPhone 13 / Pixel 7, touch, DPR 3, low-GPU-memory flags, real
+    Google tiles): the overlay stayed in the DOM, on top and on screen. On real
+    phones the likely triggers are GPU memory (all 4k textures — several hundred
+    MB — plus 3D tiles), compositing of `backdrop-filter` layers over a
+    full-screen WebGL canvas, and iOS page zoom (input focus under 16 px, pinch
+    gestures). Defences: phones get 2048-px texture variants (`@2k`, built at
+    data time), planet textures load on first sight, a 110–160 MB tile cache,
+    no MSAA, DPR ≤ 1.5; WebGL context loss is handled (quality drops, toast);
+    no backdrop-filter on touch screens; 16 px inputs; page-zoom gestures
+    blocked and, if the page zooms anyway, the overlay is transformed onto the
+    visible viewport; explicit z-order; every panel sits in an error boundary
+    that re-mounts it. `?diag` shows resolution, GPU/tile memory, context
+    losses, viewport zoom and the last UI error.
+  - Regression test: `npm run test:e2e` (CI) pinch-zooms an emulated iPhone and
+    Pixel from orbit to street level and hit-tests the overlay after each step,
+    then forces a WebGL context loss/restore.
+  - Zoom: the pivot is fixed at the start of each wheel/pinch gesture (stored
+    body-fixed, so it turns with Earth) — no re-raycasting while tiles stream
+    in; misses fall back to the globe, then a return-to-origin or snapped body,
+    then free flight. Zoom is eased, clamped to 0.25 ln-units per frame, with
+    pinch release inertia. Pinch updates are coalesced per frame and rotation /
+    two-finger pan only engage past dead zones (9°, 18 px). Terrain that
+    appears under the camera lifts it smoothly instead of popping.
+  - Long-press on the ground (< 40 km) enters Street View there; one-time hint.
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).

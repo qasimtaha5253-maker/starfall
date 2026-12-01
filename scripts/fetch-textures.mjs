@@ -140,6 +140,23 @@ export async function fetchTextures({ force = false } = {}) {
       console.warn(`[data] WARNING ${t.label}: processing failed (${e.message})`);
     }
   }
+  // Half-size variants for phones (GPU memory): "day.jpg" → "day@2k.jpg".
+  for (const out of available) {
+    const full = join(PUBLIC, 'textures', out);
+    const small = full.replace(/(\.[a-z]+)$/, '@2k$1');
+    if (!force && (await exists(small))) continue;
+    try {
+      const meta = await sharp(full).metadata();
+      if ((meta.width ?? 0) <= 2048) continue;
+      const img = sharp(full).resize(2048, null);
+      await (
+        out.endsWith('.png') ? img.png({ compressionLevel: 9 }) : img.jpeg({ quality: 86, mozjpeg: true })
+      ).toFile(small);
+      log('texture', out.replace(/(\.[a-z]+)$/, '@2k$1'));
+    } catch (e) {
+      console.warn(`[data] WARNING ${out}: 2k variant failed (${e.message})`);
+    }
+  }
   return available;
 }
 

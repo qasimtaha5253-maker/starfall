@@ -33,7 +33,7 @@ import { GAL_TO_ECL, SUN_GALACTIC_LY, galacticLyToEclipticMeters } from './frame
 import { apparentMagnitude } from './photometry';
 import { METERS_PER_KM, METERS_PER_LY } from './units';
 import { PostFX } from './PostFX';
-import { setMaxAnisotropy } from '../data/assets';
+import { setMaxAnisotropy, setTextureBudget } from '../data/assets';
 import type { SmallBody } from '../../api/sbdb';
 import { estimateDistance, galaxyDiameterKly, mapMorphology, type SesameResult } from '../search/sesame';
 import { directionTarget, skyTarget, smallBodyTarget } from '../search/skyTargets';
@@ -51,6 +51,16 @@ const _labelOrigin = new Vector3();
 const _markerPos = new Vector3();
 
 export type NavMode = 'orbit' | 'free' | 'tour' | 'streetview';
+
+/** Phones and tablets: touch-first, small screen, tight GPU memory. */
+export const IS_MOBILE =
+  typeof matchMedia !== 'undefined' &&
+  (matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 600);
+
+/** Mobile budget on top of the tier: no MSAA, DPR ≤ 1.5 (GPU memory, not just speed). */
+function mobileAdjusted(q: QualitySettings): QualitySettings {
+  return IS_MOBILE ? { ...q, msaa: 0, maxPixelRatio: Math.min(q.maxPixelRatio, 1.5) } : q;
+}
 
 /** Quality tier from `?quality=low|medium|high`, else a simple device heuristic. */
 function initialTier(): QualityTier {
@@ -89,7 +99,9 @@ export class Engine {
   mode: NavMode = 'orbit';
   /** Called when a flight is cancelled by user input (tours listen to this). */
   onUserInterrupt: (() => void) | null = null;
-  quality: QualitySettings = QUALITY_PRESETS[initialTier()];
+  quality: QualitySettings = mobileAdjusted(QUALITY_PRESETS[initialTier()]);
+  /** Diagnostics (shown with ?diag): WebGL context losses and recoveries. */
+  readonly diag = { contextLost: 0, contextRestored: 0, lastError: '' };
 
   readonly earthLayer: EarthLayer;
   readonly earthOverlay: EarthOverlayLayer;
@@ -135,6 +147,22 @@ export class Engine {
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = NoToneMapping;
     setMaxAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
+    // Phones: half-size textures (the 4k set alone is several hundred MB of GPU memory).
+    setTextureBudget(IS_MOBILE || this.quality.tier === 'low' ? 2048 : 4096);
+    // If the GPU drops the context (out of memory), keep the page alive, then
+    // come back at a lower resolution with a smaller tile cache.
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.diag.contextLost++;
+      console.warn('[starfall] WebGL context lost — waiting for the browser to restore it');
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.diag.contextRestored++;
+      this.governor.scale = Math.max(0.5, this.governor.scale * 0.7);
+      this.earthLayer.tiles.setMemoryBudget('tight');
+      this.resize();
+      useStore.getState().showToast('Graphics memory ran low — quality reduced');
+    });
 
     this.universe.update(this.clock.astro);
 
@@ -157,6 +185,7 @@ export class Engine {
       imageryLevels: Number(import.meta.env.VITE_IMAGERY_LEVELS) || undefined,
       debugFixture: new URLSearchParams(location.search).has('debug'),
     });
+    if (IS_MOBILE) this.earthLayer.tiles.setMemoryBudget('mobile');
     this.earthOverlay = new EarthOverlayLayer();
     this.earthLabels = new EarthLabels(this.earthLayer);
     this.streetView = new StreetViewMode(this, import.meta.env.VITE_GOOGLE_MAPS_API_KEY || undefined);
@@ -230,6 +259,12 @@ export class Engine {
     // Taps select labelled objects (labels themselves never capture input).
     this.orbit.tapHandler = (x, y) => this.handleTap(x, y, false);
     this.orbit.doubleTapHandler = (x, y) => this.handleTap(x, y, true);
+    // Long-press on the ground (below 40 km): Street View at that spot, like Google Maps.
+    this.orbit.longPressHandler = (x, y) => {
+      if (!this.streetView.available) return;
+      const spot = this.groundAt(x, y);
+      if (spot) void this.streetView.enter(spot);
+    };
 
     this.setInitialView();
     void this.loadCatalogs();
@@ -787,8 +822,15 @@ export class Engine {
 
   /** Lat/lon of the ground at the centre of the view (within 30 km), if any. */
   viewCentreOnEarth(): { lat: number; lon: number } | null {
-    const hit = this.nav.pickScreen(this.width / 2, this.height / 2);
-    if (!hit || hit.body.id !== 'earth' || hit.distance > 30_000) return null;
+    return this.groundAt(this.width / 2, this.height / 2);
+  }
+
+  /** Lat/lon of the ground under a screen point when the camera is below 40 km, else null. */
+  groundAt(x: number, y: number): { lat: number; lon: number } | null {
+    const v = this.currentView();
+    if (v.frame !== 'earth' || v.alt > 40_000) return null;
+    const hit = this.nav.pickScreen(x, y);
+    if (!hit || hit.body.id !== 'earth' || hit.distance > 60_000) return null;
     const toEcef = this.camera.bodyRotationInAnchor(this.universe, hit.body).transpose();
     const centre = this.camera.bodyInAnchor(this.universe, hit.body, new Vector3());
     const g = ecefToGeodetic(hit.point.clone().sub(centre).applyMatrix3(toEcef));

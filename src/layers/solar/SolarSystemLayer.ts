@@ -126,28 +126,29 @@ export class SolarSystemLayer extends Layer {
     this.scene.add(this.smallBodies.group);
 
     this.scene.add(this.impostors.points);
-    void this.loadTextures();
   }
 
-  private async loadTextures(): Promise<void> {
-    const moon = this.byId.get('moon')!;
-    loadTexture('moon/moon.jpg')
-      .then((t) => {
-        moon.material.uniforms.uMap.value = t;
-        moon.material.uniforms.uHasMap.value = 1;
-      })
-      .catch(() => undefined);
-    for (const [id, path] of Object.entries(PLANET_TEXTURES) as [BodyId, string][]) {
-      const tex = await loadOptionalTexture(path);
-      if (!tex) continue;
-      const b = this.byId.get(id)!;
+  /** Bodies whose texture was requested (loaded on first sight to save GPU memory). */
+  private readonly texRequested = new Set<BodyId>();
+
+  /** Starts loading a body's texture the first time it is resolved on screen. */
+  private requestTexture(id: BodyId): void {
+    if (this.texRequested.has(id)) return;
+    this.texRequested.add(id);
+    const b = this.byId.get(id)!;
+    const path = id === 'moon' ? 'moon/moon.jpg' : PLANET_TEXTURES[id];
+    if (!path) return;
+    void (id === 'moon' ? loadTexture(path).catch(() => null) : loadOptionalTexture(path)).then((tex) => {
+      if (!tex) return;
       b.material.uniforms.uMap.value = tex;
       b.material.uniforms.uHasMap.value = 1;
-    }
-    const ringTex = await loadOptionalTexture('planets/saturn-ring.png');
-    if (ringTex) {
-      this.rings.material.uniforms.uMap.value = ringTex;
-      this.rings.material.uniforms.uHasMap.value = 1;
+    });
+    if (id === 'saturn') {
+      void loadOptionalTexture('planets/saturn-ring.png').then((ringTex) => {
+        if (!ringTex) return;
+        this.rings.material.uniforms.uMap.value = ringTex;
+        this.rings.material.uniforms.uHasMap.value = 1;
+      });
     }
   }
 
@@ -173,6 +174,7 @@ export class SolarSystemLayer extends Layer {
       farthest = Math.max(farthest, d);
 
       b.radiusPx = projectedRadiusPx(s.radius, d, ctx.pixelsPerRadian);
+      if (b.radiusPx > 2.5 && s.id !== 'earth') this.requestTexture(s.id);
       const w = bodyLodWeights(b.radiusPx);
       b.meshWeight = w.mesh;
 

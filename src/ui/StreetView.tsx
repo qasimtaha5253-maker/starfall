@@ -1,7 +1,47 @@
+import { useEffect, useState } from 'react';
 import { getEngine } from '../state/engineApi';
 import { useStore } from '../state/store';
 
 const ACTIVE = new Set(['on', 'loading', 'leaving']);
+const HINT_KEY = 'starfall.streetViewHintShown';
+
+/** Until when the one-time hint is visible (survives the button re-mounting). */
+let hintUntil = 0;
+
+function hintVisible(): boolean {
+  if (Date.now() < hintUntil) return true;
+  if (hintUntil !== 0) return false;
+  try {
+    if (localStorage.getItem(HINT_KEY)) return false;
+    localStorage.setItem(HINT_KEY, '1');
+  } catch {
+    return false;
+  }
+  hintUntil = Date.now() + 7000;
+  return true;
+}
+
+/** One-time hint shown the first time the Street View button appears. */
+function StreetViewHint() {
+  const [show, setShow] = useState(hintVisible);
+  useEffect(() => {
+    if (!show) return;
+    const t = setTimeout(() => setShow(false), Math.max(0, hintUntil - Date.now()));
+    return () => clearTimeout(t);
+  }, [show]);
+  if (!show) return null;
+  return (
+    <button
+      className="sv-hint glass"
+      onClick={() => {
+        hintUntil = 1;
+        setShow(false);
+      }}
+    >
+      Long-press or tap 🚶 for Street View
+    </button>
+  );
+}
 
 /** A simple walking-figure icon for the Street View button. */
 function WalkerIcon() {
@@ -22,14 +62,17 @@ export function StreetViewButton() {
   const status = useStore((s) => s.streetView.status);
   if (!available || status !== 'off') return null;
   return (
-    <button
-      className="sv-button glass"
-      title="Street View (P)"
-      aria-label="Enter Street View"
-      onClick={() => void getEngine().streetView.enter()}
-    >
-      <WalkerIcon />
-    </button>
+    <>
+      <StreetViewHint />
+      <button
+        className="sv-button glass"
+        title="Street View (P)"
+        aria-label="Enter Street View"
+        onClick={() => void getEngine().streetView.enter()}
+      >
+        <WalkerIcon />
+      </button>
+    </>
   );
 }
 

@@ -18,12 +18,34 @@ export function minAltitudeFor(body: BodyState): number {
     return 50_000;
   return MIN_ALTITUDE;
 }
-const ZOOM_RESPONSE = 9; // 1/s – how quickly queued zoom is applied
+const ZOOM_RESPONSE = 9; // 1/s – how quickly queued wheel zoom is applied
+const PINCH_RESPONSE = 18; // 1/s – pinch zoom follows the fingers more tightly
+/** Largest zoom step applied in one frame (natural-log units ≈ 22 % of the distance). */
+const MAX_ZOOM_STEP = 0.25;
+/** Wheel events further apart than this start a new gesture (new pivot). */
+const WHEEL_GESTURE_GAP_MS = 260;
+
+/**
+ * Where a zoom gesture is heading, fixed when the gesture starts (no
+ * re-raycasting while tiles stream in). Surface pivots are stored in the
+ * body's own frame so they turn with it.
+ */
+interface ZoomPivot {
+  kind: 'surface' | 'free';
+  body: BodyState | null;
+  /** Body-fixed offset from the body centre (surface pivots). */
+  local: Vector3;
+  /** Anchor-frame direction (free pivots: zooming into empty space). */
+  dir: Vector3;
+  /** Pivot is off the pointer ray (return-to-origin / snapped body): turn toward it gently. */
+  steer: boolean;
+}
 
 type DragMode = 'grab' | 'orbit' | 'tilt' | null;
 
 const _v = new Vector3();
 const _v2 = new Vector3();
+const _v3 = new Vector3();
 const _axis = new Vector3();
 const _q = new Quaternion();
 const _m = new Matrix3();
@@ -44,6 +66,16 @@ export class OrbitController implements GestureHandler {
   private inertia = { mode: null as DragMode, a: 0, b: 0, body: null as BodyState | null };
   private lastDragTime = 0;
   private pinchPivot: { x: number; y: number } | null = null;
+  /** Zoom pivot of the current gesture. */
+  private pivot: ZoomPivot | null = null;
+  private lastWheel = 0;
+  private wheelStart = { x: 0, y: 0 };
+  private pinching = false;
+  /** Smoothed pinch zoom rate (ln units / s) for release inertia. */
+  private pinchRate = 0;
+  private lastPinchTime = 0;
+  /** Tilt/turn pivot fixed for the current gesture. */
+  private tiltPivot: { point: Vector3; body: BodyState } | null = null;
   /**
    * Body a zoom-out started from. The zoom stays centred on it at every scale
    * (Powers-of-Ten style) and a zoom back in converges on it again.
@@ -56,6 +88,7 @@ export class OrbitController implements GestureHandler {
   /** Tap callback (selection / fly-to are handled by the engine). */
   tapHandler: ((x: number, y: number) => void) | null = null;
   doubleTapHandler: ((x: number, y: number) => void) | null = null;
+  longPressHandler: ((x: number, y: number) => void) | null = null;
 
   constructor(private readonly world: NavWorld) {}
 
@@ -63,6 +96,9 @@ export class OrbitController implements GestureHandler {
   stop(): void {
     this.zoomFocus = null;
     this.pendingZoom = 0;
+    this.pivot = null;
+    this.tiltPivot = null;
+    this.pinching = false;
     this.inertia.mode = null;
     this.dragMode = null;
     this.grab = null;
@@ -72,9 +108,22 @@ export class OrbitController implements GestureHandler {
 
   onZoom(amount: number, x: number, y: number): void {
     if (!this.enabled) return;
+    const now = performance.now();
+    // A new wheel gesture (pause, or the pointer moved) gets a new pivot.
+    if (
+      now - this.lastWheel > WHEEL_GESTURE_GAP_MS ||
+      Math.hypot(x - this.wheelStart.x, y - this.wheelStart.y) > 24
+    ) {
+      this.pivot = null;
+      this.wheelStart = { x, y };
+    }
+    this.lastWheel = now;
     // Changing direction cancels the queued remainder (feels more direct).
-    if (Math.sign(amount) !== Math.sign(this.pendingZoom)) this.pendingZoom = 0;
-    this.pendingZoom = Math.max(-6, Math.min(6, this.pendingZoom + amount));
+    if (Math.sign(amount) !== Math.sign(this.pendingZoom)) {
+      this.pendingZoom = 0;
+      this.pivot = null;
+    }
+    this.pendingZoom = Math.max(-4, Math.min(4, this.pendingZoom + amount));
     this.zoomAt = { x, y };
   }
 
@@ -85,6 +134,7 @@ export class OrbitController implements GestureHandler {
     this.lastDragTime = performance.now();
     if (button === 'secondary') {
       this.dragMode = 'tilt';
+      this.lockTiltPivot();
       return;
     }
     const hit = this.world.pickScreen(x, y);
@@ -120,23 +170,49 @@ export class OrbitController implements GestureHandler {
     if (performance.now() - this.lastDragTime > 80) this.inertia.mode = null;
     this.dragMode = null;
     this.grab = null;
+    if (this.inertia.mode !== 'tilt') this.tiltPivot = null;
   }
 
   onPinchStart(cx: number, cy: number): void {
     this.inertia.mode = null;
-    this.zoomFocus = null;
+    this.pendingZoom = 0;
     this.pinchPivot = { x: cx, y: cy };
+    this.zoomAt = { x: cx, y: cy };
+    // Pivots are locked where the fingers first touched.
+    this.pivot = null;
+    this.lockTiltPivot();
+    this.pinching = true;
+    this.pinchRate = 0;
+    this.lastPinchTime = performance.now();
   }
 
-  onPinch(cx: number, cy: number, scale: number, rotation: number, _dx: number, dy: number): void {
+  /**
+   * Pinch: spread zooms toward the pivot locked at the start; rotation and
+   * two-finger pan arrive only once they pass the recogniser's dead zones.
+   */
+  onPinch(_cx: number, _cy: number, scale: number, rotation: number, _dx: number, dy: number): void {
     if (!this.enabled) return;
-    if (scale > 0 && scale !== 1) this.applyZoom(Math.log(scale) * 1.6, cx, cy);
-    if (Math.abs(rotation) > 1e-4 || Math.abs(dy) > 0.5) this.tilt(rotation, -dy * 0.004);
-    this.pinchPivot = { x: cx, y: cy };
+    const now = performance.now();
+    const dt = Math.max((now - this.lastPinchTime) / 1000, 1 / 240);
+    this.lastPinchTime = now;
+    if (scale > 0 && scale !== 1) {
+      const z = Math.log(scale) * 1.6;
+      if (Math.sign(z) !== Math.sign(this.pendingZoom) && this.pendingZoom !== 0) this.pendingZoom = 0;
+      if (z < 0) this.pivot = null; // zoom-out is radial
+      this.pendingZoom = Math.max(-4, Math.min(4, this.pendingZoom + z));
+      this.pinchRate = this.pinchRate * 0.6 + (z / dt) * 0.4;
+    }
+    if (rotation !== 0 || dy !== 0) this.tilt(rotation, -dy * 0.004);
   }
 
   onPinchEnd(): void {
     this.pinchPivot = null;
+    this.pinching = false;
+    // Release inertia: carry on briefly at the last pinch speed.
+    if (performance.now() - this.lastPinchTime < 80) {
+      this.pendingZoom = Math.max(-1, Math.min(1, this.pendingZoom + this.pinchRate * 0.12));
+    }
+    this.tiltPivot = null;
   }
 
   onTap(x: number, y: number): void {
@@ -145,6 +221,11 @@ export class OrbitController implements GestureHandler {
 
   onDoubleTap(x: number, y: number): void {
     this.doubleTapHandler?.(x, y);
+  }
+
+  onLongPress(x: number, y: number): void {
+    this.inertia.mode = null;
+    this.longPressHandler?.(x, y);
   }
 
   // ----------------------------------------------------------------- update
@@ -162,13 +243,17 @@ export class OrbitController implements GestureHandler {
     if (keys.has('Minus') || keys.has('NumpadSubtract'))
       this.onZoom(-2.5 * dt, this.world.width / 2, this.world.height / 2);
 
-    // Queued zoom (eased)
+    // Queued zoom: eased (damped), clamped per frame so it can never overshoot.
     if (Math.abs(this.pendingZoom) > 1e-5) {
-      const take = this.pendingZoom * (1 - Math.exp(-ZOOM_RESPONSE * dt));
+      const response = this.pinching ? PINCH_RESPONSE : ZOOM_RESPONSE;
+      let take = this.pendingZoom * (1 - Math.exp(-response * dt));
+      take = Math.max(-MAX_ZOOM_STEP, Math.min(MAX_ZOOM_STEP, take));
       this.pendingZoom -= take;
       this.applyZoom(take, this.zoomAt.x, this.zoomAt.y);
     } else {
       this.pendingZoom = 0;
+      // Gesture over: the next zoom picks a fresh pivot.
+      if (!this.pinching && performance.now() - this.lastWheel > WHEEL_GESTURE_GAP_MS) this.pivot = null;
     }
 
     // Inertia
@@ -182,9 +267,12 @@ export class OrbitController implements GestureHandler {
         this.rotateAboutBody(this.inertia.body, a * dt, b * dt);
       else if (this.inertia.mode === 'orbit') this.orbit(a * dt, b * dt);
       else if (this.inertia.mode === 'tilt') this.tilt(a * dt, b * dt);
-      if (Math.abs(a) + Math.abs(b) < 1e-4) this.inertia.mode = null;
+      if (Math.abs(a) + Math.abs(b) < 1e-4) {
+        this.inertia.mode = null;
+        if (!this.dragMode && !this.pinching) this.tiltPivot = null;
+      }
     }
-    this.enforceMinAltitude();
+    this.enforceMinAltitude(dt);
   }
 
   get isMoving(): boolean {
@@ -205,45 +293,23 @@ export class OrbitController implements GestureHandler {
     const nearest = world.nearestBody();
     const focus = world.focusBody();
     if (z > 0) {
-      let dir = world.rayFromScreen(x, y);
-      let hit = world.pick(cam.position, dir);
-      // Returning from a long zoom-out with the pointer near the centre: aim at
-      // the exact spot we left (it has moved with the body's rotation).
-      const centred =
-        Math.hypot(x - world.width / 2, y - world.height / 2) < Math.min(world.width, world.height) * 0.12;
-      const origin = centred ? this.zoomOriginInAnchor() : null;
-      if (origin) {
-        const toOrigin = origin.sub(cam.position);
-        const dist = toOrigin.length();
-        // Visible when the origin's outward normal faces the camera (near hemisphere).
-        const centreA = cam.bodyInAnchor(world.universe, this.zoomFocus!, new Vector3());
-        const visible = origin.clone().add(cam.position).sub(centreA).dot(toOrigin) < 0;
-        if (visible && dist > 0) {
-          dir = toOrigin.divideScalar(dist);
-          hit = world.pick(cam.position, dir);
-          this.steerToward(dir, z);
-        }
-      } else if (!centred) {
-        this.zoomFocus = null;
-        this.zoomOrigin = null;
-      }
-      if (!hit) {
-        const snap = world.snapTarget(dir, 28, this.zoomFocus);
-        if (snap) {
-          // Steer gently toward the snapped body so the view converges on it.
-          dir = snap.dir;
-          hit = world.pick(cam.position, dir);
-          if (cam.forward(_v2).angleTo(dir) < 0.05) this.steerToward(dir, z);
-        }
-      }
-      if (hit) {
-        const minDist = minAltitudeFor(hit.body) * 1.5;
-        const target = Math.max(hit.distance * Math.exp(-z), Math.min(minDist, hit.distance));
-        cam.position.addScaledVector(dir, hit.distance - target);
-      } else {
+      this.pivot ??= this.choosePivot(x, y);
+      const p = this.pivot;
+      if (p.kind === 'free' || !p.body) {
+        // Empty space: glide along the pointer direction, scaled by the distance to the nearest body.
         const s = Math.max(Math.min(nearest.altitude, focus.altitude), MIN_ALTITUDE);
-        cam.position.addScaledVector(dir, s * (1 - Math.exp(-z)));
+        cam.position.addScaledVector(p.dir, s * (1 - Math.exp(-z)));
+        return;
       }
+      const target = this.pivotInAnchor(p, _v3);
+      const toP = target.sub(cam.position);
+      const dist = toP.length();
+      if (dist <= 0) return;
+      const dir = toP.divideScalar(dist);
+      if (p.steer) this.steerToward(dir, z);
+      const minDist = minAltitudeFor(p.body) * 1.5;
+      const next = Math.max(dist * Math.exp(-z), Math.min(minDist, dist));
+      cam.position.addScaledVector(dir, dist - next);
       return;
     }
     // Zoom out: radial rise from the zoom-focus (or dominant) body's centre.
@@ -273,6 +339,73 @@ export class OrbitController implements GestureHandler {
       const target = _q.clone().multiply(cam.quaternion);
       cam.quaternion.slerp(target, alpha).normalize();
     }
+  }
+
+  /**
+   * Picks the zoom-in pivot once per gesture: the surface under the pointer
+   * (3D tiles, else the globe), else — pointer in empty space near the centre
+   * after a long zoom-out — the spot the zoom-out started from, else a body
+   * just beside the pointer, else free flight along the pointer ray.
+   */
+  private choosePivot(x: number, y: number): ZoomPivot {
+    const world = this.world;
+    const cam = world.camera;
+    const dir = world.rayFromScreen(x, y);
+    const hit = world.pick(cam.position, dir);
+    const centred =
+      Math.hypot(x - world.width / 2, y - world.height / 2) < Math.min(world.width, world.height) * 0.12;
+    const surface = (body: BodyState, point: Vector3, steer: boolean): ZoomPivot => {
+      const c = cam.bodyInAnchor(world.universe, body, new Vector3());
+      const rot = cam.bodyRotationInAnchor(world.universe, body, new Matrix3()).transpose();
+      return { kind: 'surface', body, local: point.clone().sub(c).applyMatrix3(rot), dir, steer };
+    };
+    // Powers-of-Ten return: aim at where the zoom-out began if it is roughly where we are looking.
+    const origin = centred ? this.zoomOriginInAnchor() : null;
+    if (origin && this.zoomFocus) {
+      const toOrigin = origin.clone().sub(cam.position);
+      const centreA = cam.bodyInAnchor(world.universe, this.zoomFocus, new Vector3());
+      const visible = origin.clone().sub(centreA).dot(toOrigin) < 0;
+      const offAxis = toOrigin.clone().normalize().angleTo(dir);
+      if (visible && (!hit || offAxis < 0.17)) return surface(this.zoomFocus, origin, true);
+    }
+    if (!centred) {
+      this.zoomFocus = null;
+      this.zoomOrigin = null;
+    }
+    if (hit) return surface(hit.body, hit.point, false);
+    const snap = world.snapTarget(dir, 28, this.zoomFocus);
+    if (snap) {
+      const h = world.pick(cam.position, snap.dir);
+      if (h) return surface(h.body, h.point, true);
+    }
+    return { kind: 'free', body: null, local: new Vector3(), dir, steer: false };
+  }
+
+  /** Anchor-frame position of a surface pivot now (it turns with its body). */
+  private pivotInAnchor(p: ZoomPivot, out: Vector3): Vector3 {
+    const world = this.world;
+    const c = world.camera.bodyInAnchor(world.universe, p.body!, new Vector3());
+    const rot = world.camera.bodyRotationInAnchor(world.universe, p.body!, _m);
+    return out.copy(p.local).applyMatrix3(rot).add(c);
+  }
+
+  /** Fixes the tilt/turn pivot for a gesture (the ground under the gesture centre). */
+  private lockTiltPivot(): void {
+    this.tiltPivot = this.computeTiltPivot();
+  }
+
+  private computeTiltPivot(): { point: Vector3; body: BodyState } {
+    const world = this.world;
+    const cx = this.pinchPivot?.x ?? world.width / 2;
+    const cy = this.pinchPivot?.y ?? world.height / 2;
+    const hit = world.pickScreen(cx, cy);
+    const body = hit?.body ?? world.nearestBody().body;
+    const c = world.camera.bodyInAnchor(world.universe, body, new Vector3());
+    const rot = world.camera.bodyRotationInAnchor(world.universe, body, new Matrix3()).transpose();
+    const point = hit
+      ? hit.point.clone().sub(c).applyMatrix3(rot)
+      : world.camera.position.clone().sub(c).applyMatrix3(rot);
+    return { point, body };
   }
 
   /** Current anchor-frame position of the remembered zoom-out origin. */
@@ -311,12 +444,14 @@ export class OrbitController implements GestureHandler {
   tilt(heading: number, pitch: number): void {
     const world = this.world;
     const cam = world.camera;
-    const cx = this.pinchPivot?.x ?? world.width / 2;
-    const cy = this.pinchPivot?.y ?? world.height / 2;
-    const hit = world.pickScreen(cx, cy);
-    const nearest = world.nearestBody();
-    const body = hit?.body ?? nearest.body;
-    const pivot = hit ? hit.point : cam.position.clone();
+    // Locked per gesture (no re-picking while tiles stream in); one-off tilts pick once.
+    const tp = this.tiltPivot ?? this.computeTiltPivot();
+    const body = tp.body;
+    const c = cam.bodyInAnchor(world.universe, body, new Vector3());
+    const pivot = tp.point
+      .clone()
+      .applyMatrix3(cam.bodyRotationInAnchor(world.universe, body, _m))
+      .add(c);
     const up = world.upAt(body, pivot, new Vector3());
     if (heading !== 0) this.rotateCameraAbout(pivot, up, heading);
     if (pitch !== 0) {
@@ -418,16 +553,22 @@ export class OrbitController implements GestureHandler {
     }
   }
 
-  /** Soft collision: never below MIN_ALTITUDE (or terrain) above the nearest body. */
-  enforceMinAltitude(): void {
+  /**
+   * Soft collision: never below MIN_ALTITUDE (or terrain) above the nearest
+   * body. Terrain that appears as tiles refine lifts the camera smoothly.
+   */
+  enforceMinAltitude(dt = 1 / 60): void {
     const world = this.world;
     const nearest = world.nearestBody();
-    let min = minAltitudeFor(nearest.body);
+    const hard = minAltitudeFor(nearest.body);
+    let min = hard;
     if (nearest.body.id === 'earth' && world.terrainHeight !== null) min = world.terrainHeight + MIN_ALTITUDE;
     const alt = world.altitudeAbove(nearest.body);
     if (alt < min) {
       const up = world.upAt(nearest.body, world.camera.position, new Vector3());
-      world.camera.position.addScaledVector(up, min - alt);
+      // Below the body's own surface: correct at once. Below newly known terrain: ease up.
+      const lift = alt < hard ? min - alt : (min - alt) * (1 - Math.exp(-10 * dt));
+      world.camera.position.addScaledVector(up, lift);
     }
   }
 }

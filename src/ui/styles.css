@@ -31,6 +31,7 @@ body {
 #starfall-canvas {
   position: fixed;
   inset: 0;
+  z-index: 0;
   width: 100vw;
   height: 100vh;
   height: 100dvh;
@@ -41,6 +42,7 @@ body {
 #ui-root {
   position: fixed;
   inset: 0;
+  z-index: 2;
   pointer-events: none;
 }
 
@@ -134,6 +136,7 @@ body {
 #labels-root {
   position: fixed;
   inset: 0;
+  z-index: 1;
   pointer-events: none;
   overflow: hidden;
 }
@@ -1228,5 +1231,103 @@ button {
 
   .sv-info {
     top: calc(env(safe-area-inset-top) + 156px);
+  }
+}
+
+/* ---------- phones: robustness + layout ---------- */
+.ui-fallback {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 10px 14px;
+  border-radius: 12px;
+  pointer-events: auto;
+}
+
+.diag {
+  position: absolute;
+  left: calc(env(safe-area-inset-left) + 8px);
+  bottom: calc(env(safe-area-inset-bottom) + 150px);
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.7);
+  color: #9ff;
+  font-size: 10px;
+  line-height: 1.4;
+  white-space: pre;
+  pointer-events: none;
+  z-index: 50;
+}
+
+@media (pointer: coarse) {
+  /* iOS zooms the page when focusing inputs below 16 px. */
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+
+  /* backdrop-filter layers over a full-screen WebGL canvas are expensive and,
+     under GPU memory pressure, can stop being drawn on mobile browsers. */
+  .glass {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: rgba(6, 14, 24, 0.82);
+  }
+}
+
+@media (max-width: 640px) {
+  /* Attribution sits on its own line above the mode switcher. */
+  .attribution {
+    left: calc(env(safe-area-inset-left) + 8px);
+    right: calc(env(safe-area-inset-right) + 8px);
+    bottom: calc(env(safe-area-inset-bottom) + 64px);
+    max-width: none;
+    justify-content: flex-end;
+    font-size: 9px;
+  }
+
+  .attribution-osm {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sv-button {
+    bottom: calc(env(safe-area-inset-bottom) + 88px);
+  }
+
+  .info-panel {
+    bottom: calc(env(safe-area-inset-bottom) + 84px);
+    max-height: 46vh;
+  }
+
+  /* The info panel covers the lower screen: lift the walker above it. */
+  .info-panel ~ .sv-button,
+  .sv-button.raised {
+    bottom: calc(env(safe-area-inset-bottom) + 84px + 46vh + 8px);
+  }
+}
+
+.sv-hint {
+  position: absolute;
+  right: calc(env(safe-area-inset-right) + 68px);
+  bottom: calc(env(safe-area-inset-bottom) + 96px);
+  max-width: calc(100vw - 96px);
+  padding: 8px 12px;
+  border-radius: 10px;
+  color: var(--text);
+  font: 13px var(--font-ui);
+  text-align: left;
+  pointer-events: auto;
+  animation: slide-in-right 0.3s ease-out;
+  z-index: 8;
+}
+
+@media (max-width: 640px) {
+  .sv-hint {
+    bottom: calc(env(safe-area-inset-bottom) + 92px);
   }
 }

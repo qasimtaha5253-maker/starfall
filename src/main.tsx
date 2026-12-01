@@ -4,6 +4,8 @@ import { Engine } from './engine/Engine';
 import { App } from './ui/App';
 import { setEngine } from './state/engineApi';
 import { initDeepLinks } from './state/deeplinkSync';
+import { ErrorBoundary } from './ui/ErrorBoundary';
+import { installViewportGuard } from './ui/viewportGuard';
 import './ui/styles.css';
 
 const canvas = document.getElementById('starfall-canvas') as HTMLCanvasElement;
@@ -13,8 +15,13 @@ engine.start();
 initDeepLinks(engine);
 if (import.meta.env.DEV) (window as unknown as { __starfall: Engine }).__starfall = engine;
 
-createRoot(document.getElementById('ui-root')!).render(
+const uiRoot = document.getElementById('ui-root')!;
+installViewportGuard([uiRoot, document.getElementById('labels-root')!]);
+
+createRoot(uiRoot).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary name="app">
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 );
