@@ -59,9 +59,21 @@ export const IS_MOBILE =
   typeof matchMedia !== 'undefined' &&
   (matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 600);
 
-/** Mobile budget on top of the tier: no MSAA, DPR ≤ 1.5 (GPU memory, not just speed). */
+/**
+ * Phones: no MSAA and at most 1.5× resolution (GPU memory, not just speed),
+ * but never less than 1.5× on high-density screens whatever the tier — a
+ * 1× render stretched over a 3× screen looks blocky — and a smooth globe.
+ * The resolution governor then trades sharpness for a steady 30 fps.
+ */
 function mobileAdjusted(q: QualitySettings): QualitySettings {
-  return IS_MOBILE ? { ...q, msaa: 0, maxPixelRatio: Math.min(q.maxPixelRatio, 1.5) } : q;
+  if (!IS_MOBILE) return q;
+  const dpr = window.devicePixelRatio || 1;
+  return {
+    ...q,
+    msaa: 0,
+    maxPixelRatio: Math.min(dpr, 1.5),
+    sphereSegments: Math.max(q.sphereSegments, 128),
+  };
 }
 
 /** Quality tier from `?quality=low|medium|high`, else a simple device heuristic. */
@@ -385,6 +397,7 @@ export class Engine {
     // Camera up: the horizontal heading direction when looking straight down, else local up.
     this.camera.lookDirection(fwd, Math.abs(pitch) > 89.9 ? horiz : up);
     this.orbit.stop();
+    this.free.stop();
   }
 
   /**
@@ -404,6 +417,7 @@ export class Engine {
     this.camera.position.copy(body.position).addScaledVector(d, body.radius * radii);
     this.camera.lookDirection(d.clone().negate(), new Vector3(0, 0, 1));
     this.orbit.stop();
+    this.free.stop();
   }
 
   /**
@@ -416,6 +430,7 @@ export class Engine {
     const dir = targetLy.clone().sub(posLy).applyMatrix3(GAL_TO_ECL);
     this.camera.lookDirection(dir, upGal.clone().applyMatrix3(GAL_TO_ECL));
     this.orbit.stop();
+    this.free.stop();
   }
 
   start(): void {
@@ -448,9 +463,14 @@ export class Engine {
     g.cooldown -= dt;
     if (g.cooldown > 0 || document.hidden) return;
     const fps = 1 / Math.max(g.ema, 1e-3);
+    // Desktop aims for 60 fps; phones for a steady 30 without going below
+    // one render pixel per CSS pixel (blurrier than that reads as broken).
+    const [low, high] = IS_MOBILE ? [27, 45] : [52, 58.5];
+    const maxPr = Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio);
+    const minScale = IS_MOBILE ? Math.min(1, 1 / maxPr) : 0.5;
     let next = g.scale;
-    if (fps < 52) next = Math.max(0.5, g.scale * 0.85);
-    else if (fps > 58.5 && g.scale < 1) next = Math.min(1, g.scale * 1.1);
+    if (fps < low) next = Math.max(minScale, g.scale * 0.85);
+    else if (fps > high && g.scale < 1) next = Math.min(1, g.scale * 1.1);
     if (next === g.scale) {
       g.cooldown = 1;
       return;

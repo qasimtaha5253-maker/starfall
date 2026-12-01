@@ -397,5 +397,42 @@ src/
   - Regression tests: `src/nav/deepZoom.test.ts` (star and galaxy stops,
     zoom-out, off-centre zoom, step size); verified in headless Chromium with
     Betelgeuse, Sirius, Andromeda, NGC 1300 and TRAPPIST-1 (Sesame-only).
+- **Phone fixes, round 2.**
+  - Touch gestures (Google Earth style): one finger pans the ground (a drag
+    on the sky near the ground grabs the horizon, so it still pans level);
+    pinch zooms; two-finger twist turns the heading; two-finger vertical drag
+    tilts; any other two-finger drag pans. The recogniser locks each gesture
+    to one action once it passes its threshold (7 % spread, 10° twist, 26 px
+    common travel), so a pinch never tilts or rotates.
+  - Zoom-out backs away from the ground point under the fingers / cursor,
+    which stays exactly where it is (no more radial rise + turn below 2 Earth
+    radii; Powers-of-Ten framing only beyond that).
+  - The horizon is kept level (no roll) near any body; zoom steps solve for
+    the orientation that is level and keeps the pivot under the pointer.
+  - Tilt is clamped: never past straight down, at most ≈ 11° above the
+    horizon, and a maximum tilt that shrinks with altitude (88° at street
+    level → 35° from 3,000 km); a move back into range is always allowed.
+  - Free flight: the speed limit follows the altitude at once and a frame
+    may close at most 35 % of the gap to the surface — diving at Earth at
+    full throttle used to tunnel through the planet and then accelerate away
+    to ~10³¹ m. Velocity resets on jumps; the universe edge is enforced;
+    looking around near a body never rolls.
+  - Street View: touch look-around 1.5× faster.
+  - Search: the dropdown closes on any tap outside it (map gestures
+    included), when a flight starts and when a result is picked; touching
+    the list hides the keyboard so it scrolls on its own (contained,
+    `touch-action: pan-y`), and its touches never reach the map. The
+    viewport guard no longer fights iOS's keyboard scrolling.
+  - Panels (layers, bookmarks, info, credits, search results) are opaque and
+    sit above the search bar, toolbar, HUD and labels; on phones layers,
+    bookmarks and credits open as bottom sheets below the search bar, one at
+    a time.
+  - Orbit view on phones: phones that report few CPU cores got the low tier
+    (1× resolution on 3× screens) and the governor could halve it again to
+    chase 60 fps. Phones now render at ≥ 1.5× (≥ 1× under load), aim for a
+    steady 30 fps and get a 128-segment globe. Border lines are softer,
+    fade as the globe shrinks and compensate for upscaling.
+  - Tests: `pinchGesture.test.ts` (gesture locking), `orbitTouch.test.ts`
+    (zoom-out pivot, level horizon, tilt limits, twist, free-flight dive).
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).

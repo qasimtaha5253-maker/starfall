@@ -100,7 +100,7 @@ export function CreditsPanel() {
   return (
     <div className="modal-backdrop" onClick={close}>
       <div
-        className="credits glass"
+        className="credits panel"
         role="dialog"
         aria-modal="true"
         aria-label="Credits"

@@ -18,7 +18,17 @@ function LayersMenu() {
   const overlays = useStore((s) => s.overlays);
   const setOverlay = useStore((s) => s.setOverlay);
   return (
-    <div className="layers-menu glass" role="menu" aria-label="Map layers">
+    <div className="layers-menu panel" role="menu" aria-label="Map layers">
+      <header className="sheet-head">
+        <h2>Layers</h2>
+        <button
+          className="icon-button"
+          aria-label="Close layers"
+          onClick={() => useStore.getState().setLayersOpen(false)}
+        >
+          ×
+        </button>
+      </header>
       {OVERLAY_ITEMS.map((o) => [
         o.section ? (
           <div key={`${o.key}-section`} className="layers-section mono">

@@ -3,6 +3,8 @@
   --hud-teal: #2dd4bf;
   --hud-dim: rgba(95, 243, 255, 0.45);
   --glass: rgba(6, 14, 24, 0.55);
+  /* Panels and menus: opaque enough that nothing behind them is readable. */
+  --panel-bg: rgba(5, 11, 19, 0.96);
   --glass-border: rgba(95, 243, 255, 0.25);
   --text: #e6fbff;
   --font-ui: 'Space Grotesk', system-ui, sans-serif;
@@ -223,6 +225,27 @@ body {
 }
 
 /* ---------- glass + controls ---------- */
+.panel {
+  background: var(--panel-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55);
+  overscroll-behavior: contain;
+}
+
+.sheet-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 2px 4px 4px 8px;
+}
+
+.sheet-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
 .glass {
   background: var(--glass);
   border: 1px solid var(--glass-border);
@@ -453,7 +476,7 @@ button {
   transform: translateX(-50%);
   width: min(520px, calc(100vw - 32px));
   pointer-events: auto;
-  z-index: 20;
+  z-index: 22;
 }
 
 .search-box {
@@ -608,7 +631,7 @@ button {
   display: flex;
   gap: 6px;
   pointer-events: auto;
-  z-index: 15;
+  z-index: 24;
 }
 
 .tool {
@@ -648,6 +671,7 @@ button {
   -webkit-user-select: text;
   user-select: text;
   pointer-events: auto;
+  z-index: 45;
 }
 
 /* ---------- info panel ---------- */
@@ -662,7 +686,7 @@ button {
   border-radius: 14px;
   pointer-events: auto;
   animation: slide-in-right 0.25s ease-out;
-  z-index: 10;
+  z-index: 30;
 }
 
 @keyframes slide-in-right {
@@ -818,7 +842,7 @@ button {
   padding: 12px;
   border-radius: 14px;
   pointer-events: auto;
-  z-index: 12;
+  z-index: 30;
 }
 
 .drawer-head {
@@ -1059,6 +1083,9 @@ button {
 /* ---------- layer menu ---------- */
 .layers-menu {
   position: absolute;
+  max-height: calc(100dvh - env(safe-area-inset-top) - 140px);
+  overflow-y: auto;
+  touch-action: pan-y;
   top: calc(env(safe-area-inset-top) + 58px);
   right: calc(env(safe-area-inset-right) + 12px);
   display: flex;
@@ -1068,7 +1095,7 @@ button {
   padding: 6px;
   border-radius: 12px;
   pointer-events: auto;
-  z-index: 16;
+  z-index: 32;
 }
 
 .layers-item {
@@ -1366,4 +1393,37 @@ button {
   font-size: 10px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
+}
+
+/* ---------- phones: menus and drawers are bottom sheets below the search bar ---------- */
+@media (max-width: 640px) {
+  .layers-menu,
+  .drawer {
+    top: auto;
+    left: calc(env(safe-area-inset-left) + 8px);
+    right: calc(env(safe-area-inset-right) + 8px);
+    bottom: calc(env(safe-area-inset-bottom) + 8px);
+    width: auto;
+    min-width: 0;
+    max-height: calc(100dvh - env(safe-area-inset-top) - 116px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    border-radius: 16px;
+  }
+
+  .modal-backdrop {
+    align-items: flex-end;
+    padding: 8px;
+  }
+
+  .credits {
+    width: 100%;
+    max-height: calc(100dvh - env(safe-area-inset-top) - 116px);
+    border-radius: 16px;
+  }
+
+  .search-results {
+    max-height: min(52dvh, 420px);
+  }
 }

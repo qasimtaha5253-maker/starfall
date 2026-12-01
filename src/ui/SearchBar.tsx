@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useStore } from '../state/store';
 import { getEngine } from '../state/engineApi';
 import {
   GROUP_LABELS,
@@ -50,6 +51,30 @@ export function SearchBar() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [recent, setRecent] = useState<RecentSearch[]>([]);
+  const root = useRef<HTMLDivElement>(null);
+  /** Last touch on the results list (its keyboard-dismissing blur keeps the list open). */
+  const listTouch = useRef(0);
+
+  // Close on any tap outside the search (map gestures included), and when a flight starts.
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: PointerEvent) => {
+      if (root.current && e.target instanceof Node && root.current.contains(e.target)) return;
+      setOpen(false);
+      input.current?.blur();
+    };
+    document.addEventListener('pointerdown', outside, true);
+    const unsub = useStore.subscribe((s, prev) => {
+      if (s.flying && s.flying !== prev.flying) {
+        setOpen(false);
+        input.current?.blur();
+      }
+    });
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      unsub();
+    };
+  }, [open]);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -159,7 +184,7 @@ export function SearchBar() {
 
   const showDropdown = open && (rows.length > 0 || state.pending.length > 0 || error || busy);
   return (
-    <div className="search" role="search">
+    <div className="search" role="search" ref={root}>
       <div className="search-box glass">
         <span className="search-icon" aria-hidden>
           ⌕
@@ -180,7 +205,12 @@ export function SearchBar() {
             setRecent(loadRecent());
             setOpen(true);
           }}
-          onBlur={() => setTimeout(() => setOpen(false), 120)}
+          onBlur={() =>
+            setTimeout(() => {
+              // Scrolling the list dismisses the keyboard; that is not a reason to close it.
+              if (performance.now() - listTouch.current > 600) setOpen(false);
+            }, 120)
+          }
         />
         {query && (
           <button className="search-clear" aria-label="Clear search" onClick={() => onChange('')}>
@@ -192,7 +222,22 @@ export function SearchBar() {
         </kbd>
       </div>
       {showDropdown && (
-        <div className="search-results glass" id="search-results">
+        <div
+          className="search-results panel"
+          id="search-results"
+          onPointerDown={(e) => {
+            listTouch.current = performance.now();
+            e.stopPropagation();
+          }}
+          onTouchStart={(e) => {
+            listTouch.current = performance.now();
+            e.stopPropagation();
+            // Hide the keyboard so the whole list is visible and scrolls on its own.
+            if (document.activeElement === input.current) input.current?.blur();
+          }}
+          onTouchMove={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+        >
           {!query.trim() && rows.length > 0 && <div className="search-group">Recent</div>}
           {!query.trim() ? (
             <ul role="listbox">{rows.map(renderRow)}</ul>
