@@ -9,6 +9,27 @@ import { BookmarksDrawer } from './BookmarksDrawer';
 import { CreditsPanel } from './CreditsPanel';
 import { Toolbar } from './Toolbar';
 import { StreetViewButton, StreetViewHud } from './StreetView';
+import { ErrorBoundary } from './ErrorBoundary';
+import { Diagnostics } from './Diagnostics';
+import { getEngine } from '../state/engineApi';
+import type { ReactNode } from 'react';
+
+const noteError = (e: Error) => {
+  try {
+    getEngine().diag.lastError = e.message.slice(0, 120);
+  } catch {
+    /* engine not ready */
+  }
+};
+
+/** Each panel recovers on its own: one failing component never takes the rest of the UI with it. */
+function Safe({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <ErrorBoundary name={name} onError={noteError}>
+      {children}
+    </ErrorBoundary>
+  );
+}
 
 /** Minimal Phase-1 readout; the full sci-fi HUD arrives in Phase 8. */
 export function App() {
@@ -17,17 +38,34 @@ export function App() {
   return (
     <div className="hud">
       <div className="hud-logo">STARFALL</div>
-      <SearchBar />
-      <Toolbar />
+      <Safe name="search">
+        <SearchBar />
+      </Safe>
+      <Safe name="toolbar">
+        <Toolbar />
+      </Safe>
       <DevNotice />
-      <Attribution />
-      <BookmarksDrawer />
-      <InfoPanel />
-      <CreditsPanel />
-      <StreetViewButton />
-      <StreetViewHud />
-      <FreeFlightControls />
-      <ModeSwitcher />
+      <Safe name="attribution">
+        <Attribution />
+      </Safe>
+      <Safe name="bookmarks">
+        <BookmarksDrawer />
+      </Safe>
+      <Safe name="info">
+        <InfoPanel />
+      </Safe>
+      <Safe name="credits">
+        <CreditsPanel />
+      </Safe>
+      <Safe name="streetview">
+        <StreetViewButton />
+        <StreetViewHud />
+      </Safe>
+      <Safe name="controls">
+        <FreeFlightControls />
+        <ModeSwitcher />
+      </Safe>
+      <Diagnostics />
       <div className="hud-debug mono" hidden={streetView}>
         <div>ALT {formatDistanceString(t.altitude)}</div>
         <div>SPD {formatSpeedString(t.speed)}</div>

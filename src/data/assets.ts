@@ -24,6 +24,20 @@ export async function hasTexture(path: string): Promise<boolean> {
 
 const loader = new TextureLoader();
 let maxAnisotropy = 4;
+/** Largest texture width to load (phones use the 2048-px "@2k" variants to save GPU memory). */
+let textureBudget = 4096;
+
+export function setTextureBudget(width: number): void {
+  textureBudget = width;
+}
+
+/** "earth/day.jpg" → "earth/day@2k.jpg" when the budget is small and the variant exists. */
+async function resolveVariant(path: string): Promise<string> {
+  if (textureBudget > 2048) return path;
+  const small = path.replace(/(\.[a-z]+)$/, '@2k$1');
+  const m = await loadManifest();
+  return m.textures.includes(small) ? small : path;
+}
 
 export function setMaxAnisotropy(n: number): void {
   maxAnisotropy = n;
@@ -33,10 +47,11 @@ export function setMaxAnisotropy(n: number): void {
  * Loads a texture from public/textures. Colour textures are tagged sRGB so the
  * GPU linearises them on sampling; data textures (masks) stay linear.
  */
-export function loadTexture(path: string, { color = true } = {}): Promise<Texture> {
+export async function loadTexture(path: string, { color = true } = {}): Promise<Texture> {
+  const file = await resolveVariant(path);
   return new Promise((resolve, reject) => {
     loader.load(
-      `${import.meta.env.BASE_URL}textures/${path}`,
+      `${import.meta.env.BASE_URL}textures/${file}`,
       (t) => {
         if (color) t.colorSpace = SRGBColorSpace;
         t.anisotropy = maxAnisotropy;

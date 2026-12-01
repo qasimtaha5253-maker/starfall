@@ -175,6 +175,28 @@ export class EarthTiles {
     return this.tiles.group;
   }
 
+  /**
+   * Tile cache limits. Desktop keeps the library defaults (0.3–0.4 GB); phones
+   * keep far less resident so 3D tiles can't exhaust GPU memory.
+   */
+  setMemoryBudget(budget: 'desktop' | 'mobile' | 'tight'): void {
+    const MB = 1024 * 1024;
+    const cache = this.tiles.lruCache;
+    if (budget === 'desktop') return;
+    const [min, max, count] = budget === 'mobile' ? [110, 160, 1600] : [60, 90, 900];
+    cache.minBytesSize = min * MB;
+    cache.maxBytesSize = max * MB;
+    cache.minSize = Math.round(count * 0.75);
+    cache.maxSize = count;
+    this.tiles.downloadQueue.maxJobsPerOrigin = budget === 'mobile' ? 8 : 4;
+    this.tiles.parseQueue.maxJobs = 1;
+  }
+
+  /** Bytes held by the tile cache (diagnostics). */
+  get cachedBytes(): number {
+    return (this.tiles.lruCache as unknown as { cachedBytes?: number }).cachedBytes ?? 0;
+  }
+
   setErrorTarget(px: number): void {
     this.tiles.errorTarget = px;
   }

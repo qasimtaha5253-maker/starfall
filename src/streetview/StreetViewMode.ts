@@ -82,7 +82,7 @@ export class StreetViewMode implements GestureHandler {
   }
 
   /** Finds the panorama nearest to the view centre and drops into it. */
-  async enter(): Promise<void> {
+  async enter(at?: { lat: number; lon: number }): Promise<void> {
     const e = this.engine;
     const store = useStore.getState();
     if (!this.api) {
@@ -100,7 +100,7 @@ export class StreetViewMode implements GestureHandler {
     this.publish({ message: 'Looking for Street View nearby…' });
     e.enterStreetViewMode();
     try {
-      const target = e.viewCentreOnEarth() ?? { lat: view.lat, lon: view.lon };
+      const target = at ?? e.viewCentreOnEarth() ?? { lat: view.lat, lon: view.lon };
       let meta = await this.api.nearest(target.lat, target.lon, 60);
       if (!meta) meta = await this.api.nearest(target.lat, target.lon, 400);
       if (seq !== this.seq) return;
