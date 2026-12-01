@@ -29,6 +29,23 @@ export interface TilesAttribution {
   text: string;
 }
 
+export interface Overlays {
+  borders: boolean;
+  cities: boolean;
+  streets: boolean;
+}
+
+const OVERLAYS_KEY = 'starfall.overlays';
+
+function loadOverlays(): Overlays {
+  const def: Overlays = { borders: true, cities: true, streets: true };
+  try {
+    return { ...def, ...JSON.parse(localStorage.getItem(OVERLAYS_KEY) ?? '{}') };
+  } catch {
+    return def;
+  }
+}
+
 export interface StarfallState {
   telemetry: Telemetry;
   setTelemetry: (t: Telemetry) => void;
@@ -58,6 +75,14 @@ export interface StarfallState {
   setBookmarksOpen: (open: boolean) => void;
   creditsOpen: boolean;
   setCreditsOpen: (open: boolean) => void;
+  /** Earth overlay toggles (layer menu), persisted locally. */
+  overlays: Overlays;
+  setOverlay: (key: keyof Overlays, on: boolean) => void;
+  /** OpenStreetMap-derived labels are on screen (attribution required). */
+  osmVisible: boolean;
+  setOsmVisible: (v: boolean) => void;
+  layersOpen: boolean;
+  setLayersOpen: (open: boolean) => void;
   /** Short transient message ("Link copied"). */
   toast: string | null;
   showToast: (msg: string) => void;
@@ -99,6 +124,21 @@ export const useStore = create<StarfallState>()((set) => ({
   setBookmarksOpen: (bookmarksOpen) => set({ bookmarksOpen }),
   creditsOpen: false,
   setCreditsOpen: (creditsOpen) => set({ creditsOpen }),
+  overlays: loadOverlays(),
+  setOverlay: (key, on) =>
+    set((s) => {
+      const overlays = { ...s.overlays, [key]: on };
+      try {
+        localStorage.setItem(OVERLAYS_KEY, JSON.stringify(overlays));
+      } catch {
+        /* private mode */
+      }
+      return { overlays };
+    }),
+  osmVisible: false,
+  setOsmVisible: (osmVisible) => set((s) => (s.osmVisible === osmVisible ? s : { osmVisible })),
+  layersOpen: false,
+  setLayersOpen: (layersOpen) => set({ layersOpen }),
   toast: null,
   showToast: (toast) => {
     set({ toast });

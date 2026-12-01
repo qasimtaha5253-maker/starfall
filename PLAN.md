@@ -296,5 +296,24 @@ src/
     their view on load; run-time objects carry their id (`/t/sbdb:1`).
     Bookmarks are saved links in localStorage with rename/delete.
   - The Vite dev server serves `api/*` through the same handlers.
+- **Phase 7b — Earth labels, borders, layer menu.**
+  - Natural Earth (public domain) is downloaded at build time: 1:50m coastline,
+    1:10m country and province boundary lines (Douglas–Peucker simplified,
+    chained, densified to ≤ 1° so chords hug the surface, int16 deltas: 0.9 MB),
+    plus country label points, admin-1 label points and 7,342 populated places.
+  - Borders are drawn by an `earth-overlay` layer after everything else (ECEF
+    metres, no depth test) with a per-vertex horizon test against the ellipsoid;
+    countries/coasts fade out below ~20 km, provinces between ~25 km and
+    ~5,000 km.
+  - Labels pick by web-map zoom from altitude (z = log₂(1.35e8 m / alt)) using
+    Natural Earth's own min-zoom ranks. Near the ground, labels get their height
+    from ray casts against the 3D tiles and are hidden when terrain or buildings
+    block them (amortised: ≤ 6 height probes and ≤ 8 visibility rays per frame).
+  - Street and neighbourhood names come from OpenFreeMap z14 vector tiles
+    (3×3 around the camera, decoded in a worker with @mapbox/vector-tile + pbf);
+    anchors every ~320 m along named streets, rotated to follow the street on
+    screen. OSM attribution is shown while they are visible.
+  - Layer menu: Borders / Cities & places / Street names (persisted). Tapping an
+    Earth label flies there.
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).

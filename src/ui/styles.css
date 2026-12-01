@@ -981,3 +981,115 @@ button {
     font-size: 10px;
   }
 }
+
+/* ---------- Earth labels ---------- */
+.label-country {
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  text-shadow:
+    0 0 4px #000,
+    0 1px 3px #000;
+}
+
+.label-country i,
+.label-state i,
+.label-locality i,
+.label-street i {
+  display: none;
+}
+
+.label-state {
+  color: rgba(232, 232, 255, 0.78);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.label-city {
+  color: #fff;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.label-city i {
+  width: 5px;
+  height: 5px;
+  margin-left: -7px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 3px #000;
+  opacity: 1;
+}
+
+.label-locality {
+  color: rgba(255, 238, 214, 0.9);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.label-street {
+  color: #fff;
+  font-size: 11px;
+  transform-origin: 0 50%;
+  text-shadow:
+    0 0 3px #000,
+    0 0 2px #000;
+}
+
+/* ---------- layer menu ---------- */
+.layers-menu {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 58px);
+  right: calc(env(safe-area-inset-right) + 12px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 230px;
+  padding: 6px;
+  border-radius: 12px;
+  pointer-events: auto;
+  z-index: 16;
+}
+
+.layers-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.layers-item:hover {
+  background: rgba(95, 243, 255, 0.08);
+}
+
+.layers-item input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--hud-teal);
+}
+
+.layers-item > span {
+  display: flex;
+  flex-direction: column;
+}
+
+.layers-name {
+  font-size: 13px;
+}
+
+.layers-hint {
+  font-size: 10px;
+  color: rgba(230, 251, 255, 0.55);
+}
+
+.attribution-osm a,
+.attribution a {
+  color: rgba(255, 255, 255, 0.9);
+}

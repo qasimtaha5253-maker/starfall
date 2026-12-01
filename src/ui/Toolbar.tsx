@@ -1,14 +1,53 @@
-import { useStore } from '../state/store';
+import { useStore, type Overlays } from '../state/store';
 import { shareCurrentView } from './InfoPanel';
+
+const OVERLAY_ITEMS: { key: keyof Overlays; label: string; hint: string }[] = [
+  { key: 'borders', label: 'Borders', hint: 'Countries, coastlines, provinces' },
+  { key: 'cities', label: 'Cities & places', hint: 'Cities, towns, neighbourhoods' },
+  { key: 'streets', label: 'Street names', hint: 'OpenStreetMap, near the ground' },
+];
+
+/** Earth layer menu: toggles for borders / cities / streets. */
+function LayersMenu() {
+  const overlays = useStore((s) => s.overlays);
+  const setOverlay = useStore((s) => s.setOverlay);
+  return (
+    <div className="layers-menu glass" role="menu" aria-label="Map layers">
+      {OVERLAY_ITEMS.map((o) => (
+        <label key={o.key} className="layers-item" role="menuitemcheckbox" aria-checked={overlays[o.key]}>
+          <input
+            type="checkbox"
+            checked={overlays[o.key]}
+            onChange={(e) => setOverlay(o.key, e.target.checked)}
+          />
+          <span>
+            <span className="layers-name">{o.label}</span>
+            <span className="layers-hint">{o.hint}</span>
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+}
 
 /** Top-right buttons: bookmarks, share, credits; plus the toast line. */
 export function Toolbar() {
   const bookmarksOpen = useStore((s) => s.bookmarksOpen);
+  const layersOpen = useStore((s) => s.layersOpen);
   const toast = useStore((s) => s.toast);
   const s = useStore.getState();
   return (
     <>
       <nav className="toolbar" aria-label="Tools">
+        <button
+          className={`tool glass${layersOpen ? ' active' : ''}`}
+          aria-pressed={layersOpen}
+          aria-haspopup="menu"
+          title="Map layers"
+          onClick={() => s.setLayersOpen(!layersOpen)}
+        >
+          ◫<span className="tool-label">Layers</span>
+        </button>
         <button
           className={`tool glass${bookmarksOpen ? ' active' : ''}`}
           aria-pressed={bookmarksOpen}
@@ -32,6 +71,7 @@ export function Toolbar() {
           ⓘ<span className="tool-label">Credits</span>
         </button>
       </nav>
+      {layersOpen && <LayersMenu />}
       {toast && (
         <div className="toast glass mono" role="status">
           {toast}
