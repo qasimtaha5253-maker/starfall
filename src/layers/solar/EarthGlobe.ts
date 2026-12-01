@@ -43,6 +43,8 @@ function sharedUniforms() {
     uCamPlanet: { value: new Vector3() },
     uCamBody: { value: new Vector3() },
     uOpacity: { value: 1 },
+    /** Night-side ambient ("moonlight"); zero for realistic lighting. */
+    uAmbient: { value: new Vector3(0, 0, 0) },
   };
 }
 
@@ -86,6 +88,8 @@ export class EarthGlobe {
         ...u,
         uDay: { value: null as Texture | null },
         uNight: { value: null as Texture | null },
+        /** City-light gain. */
+        uLightsGain: { value: 1 },
         uClouds: { value: null as Texture | null },
         uWater: { value: null as Texture | null },
         uHasTex: { value: 0 },
@@ -114,6 +118,8 @@ export class EarthGlobe {
         ${ATMOSPHERE_GLSL}
         uniform sampler2D uDay;
         uniform sampler2D uNight;
+        uniform vec3 uAmbient;
+        uniform float uLightsGain;
         uniform sampler2D uClouds;
         uniform sampler2D uWater;
         uniform float uHasTex;
@@ -146,7 +152,10 @@ export class EarthGlobe {
 
           // City lights on the night side
           float nightMix = 1.0 - smoothstep(-0.12, 0.08, ndl);
-          vec3 lights = pow(night, vec3(1.4)) * vec3(1.0, 0.78, 0.5) * 2.2 * nightMix * (1.0 - 0.85 * cloud);
+          vec3 lights = pow(night, vec3(1.4)) * vec3(1.0, 0.78, 0.5) * 2.2 * uLightsGain * nightMix * (1.0 - 0.85 * cloud);
+          // Moonlight-like ambient so coastlines and terrain stay visible at night (default lighting).
+          float dark = 1.0 - smoothstep(-0.05, 0.3, ndl);
+          lit += (day * (1.0 - 0.5 * cloud) + vec3(0.25) * cloud) * uAmbient * dark;
 
           gl_FragColor = vec4(lit + lights, uOpacity);
         }
@@ -177,6 +186,7 @@ export class EarthGlobe {
         uniform sampler2D uClouds;
         uniform float uCloudOpacity;
         uniform vec3 uSunDirBody;
+        uniform vec3 uAmbient;
         varying vec3 vNormalBody;
         varying vec3 vPosBody;
         varying vec2 vUv;
@@ -188,7 +198,8 @@ export class EarthGlobe {
           vec3 n = normalize(vNormalBody);
           float ndl = dot(n, normalize(uSunDirBody));
           vec3 sunCol = vSunCol;
-          vec3 col = vec3(1.0) * sunCol * (max(ndl, 0.0) * 1.5 + 0.004);
+          vec3 col = vec3(1.0) * sunCol * (max(ndl, 0.0) * 1.5 + 0.004)
+            + uAmbient * 0.8 * (1.0 - smoothstep(-0.05, 0.3, ndl));
           gl_FragColor = vec4(col * c, c * uCloudOpacity);
         }
       `,
@@ -341,6 +352,14 @@ export class EarthGlobe {
     } catch (e) {
       console.warn('Earth textures unavailable, using flat shading', e);
     }
+  }
+
+  /** Night-side ambient and city-light gain (Google-Earth-like default vs realistic darkness). */
+  setNightLighting(realistic: boolean): void {
+    const u = this.surfaceMat.uniforms;
+    if (realistic) u.uAmbient.value.set(0, 0, 0);
+    else u.uAmbient.value.set(0.07, 0.085, 0.13);
+    u.uLightsGain.value = realistic ? 1 : 1.5;
   }
 
   /**

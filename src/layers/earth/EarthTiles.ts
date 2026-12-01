@@ -48,7 +48,18 @@ const TILE_UNIFORMS = {
   uExposure: { value: 1.0 },
   /** 0..1 strength of the added aerial perspective (grows with altitude). */
   uHazeScale: { value: 1 },
+  /**
+   * Night-side multiplier. The photogrammetry has daylight baked in, so by
+   * default night only tints it (readable streets); "Realistic lighting" makes
+   * it nearly black.
+   */
+  uNightFloor: { value: new Color(0.012, 0.016, 0.03) },
 };
+
+/** Sets the night-side floor colour used by every tile material. */
+export function setTileNightFloor(r: number, g: number, b: number): void {
+  TILE_UNIFORMS.uNightFloor.value.setRGB(r, g, b);
+}
 
 const TILE_FRAG_PARS = /* glsl */ `
 uniform float uTilesOpacity;
@@ -59,6 +70,7 @@ uniform float uCamAlt;
 uniform vec3 uHazeColor;
 uniform float uExposure;
 uniform float uHazeScale;
+uniform vec3 uNightFloor;
 varying vec3 vSfWorld;
 float sfBayer(vec2 p) {
   // 4x4 ordered dither in [0,1)
@@ -84,7 +96,7 @@ const TILE_FRAG_MAIN = /* glsl */ `
   float sfDay = smoothstep(-0.10, 0.10, sfElev);
   vec3 sfTint = mix(vec3(1.0, 0.6, 0.38), vec3(1.0), smoothstep(0.02, 0.3, sfElev));
   float sfSun = mix(0.72, 1.0, smoothstep(0.0, 0.45, sfElev));
-  vec3 sfCol = gl_FragColor.rgb * uExposure * mix(vec3(0.012, 0.016, 0.03), sfTint * sfSun, sfDay);
+  vec3 sfCol = gl_FragColor.rgb * uExposure * mix(uNightFloor, sfTint * sfSun, sfDay);
   // Aerial perspective, metres. Photogrammetry already contains real haze, so
   // near the ground only distant terrain gets a little extra; from orbit the
   // full column is applied so tiles match the globe's atmosphere at hand-over.

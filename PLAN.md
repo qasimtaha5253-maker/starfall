@@ -361,5 +361,15 @@ src/
     two-finger pan only engage past dead zones (9°, 18 px). Terrain that
     appears under the camera lifts it smoothly instead of popping.
   - Long-press on the ground (< 40 km) enters Street View there; one-time hint.
+- **Night lighting.** Default ("Realistic lighting" off): the night globe gets a
+  moonlight-like ambient (coastlines, terrain and clouds visible) and brighter
+  city lights; 3D tiles — whose photos have daylight baked in — keep ≈ 75 %
+  brightness with a cool tint near the ground, fading to ≈ 28 % from ~150 km.
+  Auto-exposure meters the HDR frame (32×16 log-luminance, async read-back,
+  centre-weighted, near-black excluded) and eases an exposure factor ahead of
+  tone mapping; it never darkens below 1 and may lift only up to the night share
+  of the view (sun elevation below the camera, or the unlit fraction of the
+  visible disc from orbit), max 2×, none in deep space. "Realistic lighting"
+  (layer menu → Display) restores true darkness and fixed exposure.
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).

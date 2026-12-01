@@ -17,6 +17,7 @@ import { GalaxyLayer, type NotableObject } from '../layers/galaxy/GalaxyLayer';
 import type { MilkyWayParticles } from '../layers/galaxy/milkyWayParticles';
 import { EarthLayer } from '../layers/earth/EarthLayer';
 import { EarthOverlayLayer } from '../layers/earth/EarthOverlayLayer';
+import { setTileNightFloor } from '../layers/earth/EarthTiles';
 import { EarthLabels } from '../layers/earth/EarthLabels';
 import { decodeEarthLines, type EarthLabels as EarthLabelData } from '../data/earthData';
 import { InputManager } from '../nav/InputManager';
@@ -119,6 +120,7 @@ export class Engine {
   /** Run-time targets that get an on-screen marker label (search results). */
   private readonly markers = new Map<string, LabelKind>();
   private groundProbeTimer = 0;
+  private lastRealistic: boolean | null = null;
   readonly labels: LabelOverlay;
   private readonly labelCandidates: LabelCandidate[] = [];
   private readonly labelPool: LabelCandidate[] = [];
@@ -559,6 +561,7 @@ export class Engine {
       : 1;
     const overlays = useStore.getState().overlays;
     this.earthOverlay.showBorders = overlays.borders;
+    this.applyLighting(overlays.realisticLighting, ctx.skyBrightness);
     for (const l of this.layers) l.update(ctx);
     // A fully faded-in Street View panorama hides everything else.
     if (this.streetView.opaque) for (const l of this.layers) if (l !== this.earthOverlay) l.active = false;
@@ -580,6 +583,43 @@ export class Engine {
       this.publishTelemetry();
     }
   };
+
+  /**
+   * Night lighting. Default (Google-Earth-like): the night globe gets moonlight
+   * ambient and brighter city lights, 3D tiles keep their baked-in daylight
+   * with a mild night tint near the ground, and auto-exposure brightens dark
+   * views (but never empty space). "Realistic lighting": true darkness, fixed
+   * exposure.
+   */
+  private applyLighting(realistic: boolean, skyBrightness: number): void {
+    if (realistic !== this.lastRealistic) {
+      this.solarLayer.earthGlobe.setNightLighting(realistic);
+      this.lastRealistic = realistic;
+    }
+    const earth = this.universe.get('earth');
+    const alt = Math.max(this.camera.relativeTo(this.universe, earth, _skyRel).length() - earth.radius, 1);
+    const la = Math.log10(alt);
+    if (realistic) setTileNightFloor(0.012, 0.016, 0.03);
+    else {
+      // ≈ 75 % (bluish) at street level → 28 % from ~150 km up.
+      const k = 0.75 - 0.47 * smoothstep(Math.log10(2_000), Math.log10(150_000), la);
+      setTileNightFloor(0.82 * k, 0.88 * k, 1.08 * k);
+    }
+    this.postfx.autoExposure = !realistic;
+    // How much of what we see is night: the sun's elevation under the camera
+    // near the ground, the unlit share of the visible disc from orbit. The
+    // meter can only lift exposure within that allowance (up to 2×), so daylit
+    // views stay at exactly 1 and deep space is never boosted.
+    const sunEcef = _skyCorner.copy(earth.position).negate().normalize().applyMatrix3(earth.inverseRotation);
+    const sinElev = _labelDir.copy(this.camera.ecef).normalize().dot(sunEcef);
+    const localNight = 1 - smoothstep(-0.12, 0.08, sinElev);
+    const discNight = (1 - sinElev) / 2;
+    const w = smoothstep(Math.log10(5e5), Math.log10(5e6), la);
+    const night = (localNight * (1 - w) + discNight * w) * (1 - 0.8 * Math.min(1, skyBrightness / 0.3));
+    const nearEarth = 1 - smoothstep(Math.log10(2e7), Math.log10(3e8), la);
+    this.postfx.exposureRange.max = 1 + nearEarth * night;
+    this.postfx.exposureRange.min = 1;
+  }
 
   /** Selects an object by id (opens the info panel). */
   select(id: string | null): void {

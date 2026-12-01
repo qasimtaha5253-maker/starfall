@@ -45,12 +45,14 @@ export interface Overlays {
   borders: boolean;
   cities: boolean;
   streets: boolean;
+  /** True darkness at night (off: Google-Earth-like readable night + auto-exposure). */
+  realisticLighting: boolean;
 }
 
 const OVERLAYS_KEY = 'starfall.overlays';
 
 function loadOverlays(): Overlays {
-  const def: Overlays = { borders: true, cities: true, streets: true };
+  const def: Overlays = { borders: true, cities: true, streets: true, realisticLighting: false };
   try {
     return { ...def, ...JSON.parse(localStorage.getItem(OVERLAYS_KEY) ?? '{}') };
   } catch {
