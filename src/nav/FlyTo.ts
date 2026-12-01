@@ -123,7 +123,10 @@ export class FlyTo {
       const approach = c1.clone().sub(P0).normalize();
       let dir = approach.clone();
       let up = new Vector3(0, 0, 1);
-      if (target.kind === 'body' && target.anchorBody !== 'sun') {
+      if (target.arrivalDirection) {
+        dir = target.arrivalDirection.clone().normalize();
+        if (Math.abs(dir.z) > 0.95) up = new Vector3(1, 0, 0);
+      } else if (target.kind === 'body' && target.anchorBody !== 'sun') {
         // Arrive on the sunlit side: look along Sun → target, blended with the approach.
         const sunToTarget = c1.clone().sub(u.get('sun').position).normalize();
         dir = approach.multiplyScalar(0.45).addScaledVector(sunToTarget, 0.55).normalize();

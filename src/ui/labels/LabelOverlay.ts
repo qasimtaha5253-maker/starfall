@@ -1,7 +1,17 @@
 import { Quaternion, Vector3 } from 'three';
 
 export type LabelKind =
-  'sun' | 'planet' | 'moon' | 'dwarf' | 'star' | 'galaxy' | 'nebula' | 'cluster' | 'place';
+  | 'sun'
+  | 'planet'
+  | 'moon'
+  | 'dwarf'
+  | 'star'
+  | 'galaxy'
+  | 'nebula'
+  | 'cluster'
+  | 'place'
+  | 'smallbody'
+  | 'marker';
 
 /** Something that may get an on-screen label this frame. */
 export interface LabelCandidate {

@@ -53,6 +53,14 @@ export interface StarfallState {
   /** Tour picker visibility. */
   tourMenuOpen: boolean;
   setTourMenuOpen: (open: boolean) => void;
+  /** Side drawers / dialogs. */
+  bookmarksOpen: boolean;
+  setBookmarksOpen: (open: boolean) => void;
+  creditsOpen: boolean;
+  setCreditsOpen: (open: boolean) => void;
+  /** Short transient message ("Link copied"). */
+  toast: string | null;
+  showToast: (msg: string) => void;
 }
 
 export const useStore = create<StarfallState>()((set) => ({
@@ -87,4 +95,16 @@ export const useStore = create<StarfallState>()((set) => ({
   setThrottle: (throttle) => set({ throttle }),
   tourMenuOpen: false,
   setTourMenuOpen: (tourMenuOpen) => set({ tourMenuOpen }),
+  bookmarksOpen: false,
+  setBookmarksOpen: (bookmarksOpen) => set({ bookmarksOpen }),
+  creditsOpen: false,
+  setCreditsOpen: (creditsOpen) => set({ creditsOpen }),
+  toast: null,
+  showToast: (toast) => {
+    set({ toast });
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => set({ toast: null }), 2200);
+  },
 }));
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;

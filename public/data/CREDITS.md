@@ -38,6 +38,16 @@ shared under the same CC BY-SA 3.0 IGO licence.
 | Milky Way spiral arms (exterior model) | Logarithmic-spiral fits from Reid et al. (2014, ApJ 783, 130), Table 2 | Published parameters; attribution given |
 | Planet, Moon and Sun positions | astronomy-engine (Don Cross) | MIT |
 
+## Search and info services (live, not stored)
+
+| Service | Used for | Terms / acknowledgement |
+| --- | --- | --- |
+| Google Places API (New) — Autocomplete, Place Details, Text Search | Earth place, street and address search (via `/api/places`) | Google Maps Platform Terms; "Google Maps" attribution shown with results |
+| OpenStreetMap Nominatim | Fallback place search when Google is not configured | © OpenStreetMap contributors, ODbL; Nominatim usage policy (≤ 1 request/s) |
+| CDS Sesame name resolver (SIMBAD, NED, VizieR) | Finding any named star, nebula, cluster or galaxy | "This research has made use of the SIMBAD database and the Sesame name resolver, operated at CDS, Strasbourg, France." "This research has made use of the NASA/IPAC Extragalactic Database (NED), which is funded by NASA and operated by the California Institute of Technology." |
+| JPL Small-Body Database API | Asteroid and comet search, orbits and physical data (via `/api/sbdb`) | Courtesy NASA/JPL-Caltech (public) |
+| Wikipedia REST API | Info panel summaries and thumbnails | Text CC BY-SA 4.0 (linked to the article); images under their own licences |
+
 ## Software
 
 | Component | License |

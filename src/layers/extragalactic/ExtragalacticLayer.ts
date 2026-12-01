@@ -244,6 +244,12 @@ export class ExtragalacticLayer extends Layer {
     this.apparentMag = new Float32Array(n);
   }
 
+  /** Appends a galaxy found by search; returns its index (indices of existing galaxies are kept). */
+  addGalaxy(record: GalaxyRecord): number {
+    this.setGalaxies([...this.galaxies.filter((g) => !g.self), record]);
+    return this.galaxies.length - 1;
+  }
+
   update(ctx: FrameContext): void {
     const cam = ctx.camera.extragalactic;
     const sky = 1 - ctx.skyBrightness;

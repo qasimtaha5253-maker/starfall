@@ -21,5 +21,5 @@
     "types": ["vite/client", "vite-plugin-pwa/client", "node"],
     "noEmit": true
   },
-  "include": ["src", "api", "vite.config.ts", "vitest.config.ts"]
+  "include": ["src", "api", "tests", "vite.config.ts", "vitest.config.ts"]
 }

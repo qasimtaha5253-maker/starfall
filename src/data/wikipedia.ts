@@ -5,6 +5,8 @@ export interface WikiSummary {
   extract: string;
   thumbnail?: string;
   url?: string;
+  /** "standard", "disambiguation", … */
+  type?: string;
 }
 
 const memory = new Map<string, Promise<WikiSummary | null>>();
@@ -32,6 +34,7 @@ export function fetchWikiSummary(title: string, lang = 'en'): Promise<WikiSummar
         extract: j.extract ?? '',
         thumbnail: j.thumbnail?.source,
         url: j.content_urls?.desktop?.page,
+        type: j.type,
       };
       void idbSet(key, summary);
       return summary;

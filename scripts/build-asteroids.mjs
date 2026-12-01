@@ -39,10 +39,12 @@ export async function buildAsteroids() {
       'sb-kind': 'a',
       sort: 'H',
       limit: String(COUNT),
+      // Without full-prec the API rounds elements to ~4 significant digits.
+      'full-prec': '1',
       'sb-cdata': JSON.stringify({ AND: ['H|LT|16', 'e|LT|1'] }),
     });
   const file = await tryDownload(url, 'Asteroids (JPL SBDB)', {
-    name: `sbdb-brightest-${COUNT}.json`,
+    name: `sbdb-brightest-${COUNT}-full-prec.json`,
     timeoutMs: 300_000,
   });
   if (!file) return false;

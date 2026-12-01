@@ -31,6 +31,11 @@ import { apparentMagnitude } from './photometry';
 import { METERS_PER_KM, METERS_PER_LY } from './units';
 import { PostFX } from './PostFX';
 import { setMaxAnisotropy } from '../data/assets';
+import type { SmallBody } from '../../api/sbdb';
+import { estimateDistance, galaxyDiameterKly, mapMorphology, type SesameResult } from '../search/sesame';
+import { directionTarget, skyTarget, smallBodyTarget } from '../search/skyTargets';
+import { cartesianToSpherical, raDecToEquatorial, EQJ_TO_GAL } from './frames';
+import { slugify, type ViewState } from '../state/deeplink';
 
 const TELEMETRY_INTERVAL = 0.1; // s
 const _labelDir = new Vector3();
@@ -38,6 +43,7 @@ const _skyRel = new Vector3();
 const _skyCorner = new Vector3();
 const _labelDir2 = new Vector3();
 const _labelOrigin = new Vector3();
+const _markerPos = new Vector3();
 
 export type NavMode = 'orbit' | 'free' | 'tour';
 
@@ -87,6 +93,12 @@ export class Engine {
   readonly galaxyLayer: GalaxyLayer;
 
   stars: StarCatalog | null = null;
+  /** Resolves once stars, galaxies and objects are loaded (deep links wait for it). */
+  readonly catalogsReady: Promise<void>;
+  private resolveCatalogs: () => void = () => undefined;
+  /** Run-time targets that get an on-screen marker label (search results). */
+  private readonly markers = new Map<string, LabelKind>();
+  private groundProbeTimer = 0;
   readonly labels: LabelOverlay;
   private readonly labelCandidates: LabelCandidate[] = [];
   private readonly labelPool: LabelCandidate[] = [];
@@ -103,6 +115,7 @@ export class Engine {
   private pixelRatio = 1;
 
   constructor(readonly canvas: HTMLCanvasElement) {
+    this.catalogsReady = new Promise((r) => (this.resolveCatalogs = r));
     this.renderer = new WebGLRenderer({
       canvas,
       antialias: true,
@@ -236,11 +249,11 @@ export class Engine {
         this.solarLayer.belt.setRealOrbits(new Float32Array(buf, 24, count * 8), epochJd - 2451545.0, max);
       })
       .catch(() => placeholder('Asteroid orbits (JPL SBDB)'));
-    void fetch(`${base}data/galaxies.json`)
+    const galaxies = fetch(`${base}data/galaxies.json`)
       .then((r) => r.json() as Promise<GalaxyRecord[]>)
       .then((g) => this.extragalacticLayer.setGalaxies(g))
       .catch((e) => console.warn('Galaxy catalogue unavailable', e));
-    void fetch(`${base}data/objects.json`)
+    const objects = fetch(`${base}data/objects.json`)
       .then((r) => r.json() as Promise<NotableObject[]>)
       .then((o) => this.galaxyLayer.setObjects(o))
       .catch((e) => console.warn('Object catalogue unavailable', e));
@@ -261,6 +274,8 @@ export class Engine {
       console.warn('Star catalogue unavailable, using a procedural star field', e);
       this.starsLayer.setData(proceduralStars(20_000));
     }
+    await Promise.all([galaxies, objects]);
+    this.resolveCatalogs();
   }
 
   /** Start: Earth orbit, 20 000 km above Toronto, looking at Earth. */
@@ -476,6 +491,7 @@ export class Engine {
       ? 1 - this.earthLayer.tilesWeight
       : 1;
     for (const l of this.layers) l.update(ctx);
+    this.probePlaceGround(dt);
     this.postfx.setSkyBrightness(ctx.skyBrightness);
     this.solarLayer.earthGlobe.renderLut(this.renderer);
     this.postfx.render(dt);
@@ -497,7 +513,183 @@ export class Engine {
   /** Selects an object by id (opens the info panel). */
   select(id: string | null): void {
     this.labels.selectedId = id;
+    this.solarLayer.smallBodies.selectedId = id;
     useStore.getState().setSelection(id);
+  }
+
+  /**
+   * While flying to a place, refine its ground height from the 3D tiles as they
+   * load (searched addresses would otherwise be framed from the ellipsoid).
+   */
+  private probePlaceGround(dt: number): void {
+    const place = this.flight.active ? this.flight.target?.place : undefined;
+    if (!place || place.exactCamera || !this.earthLayer.active) return;
+    this.groundProbeTimer -= dt;
+    if (this.groundProbeTimer > 0) return;
+    this.groundProbeTimer = 0.25;
+    const h = this.earthLayer.groundHeightAt(place.lat, place.lon);
+    if (h === null) return;
+    const g = place.ground ?? 0;
+    // Ease toward the measurement so the camera path stays smooth.
+    place.ground = g + (h - g) * 0.5;
+  }
+
+  /** Adds an asteroid/comet from JPL SBDB (orbit line + marker); returns its target id. */
+  addSmallBody(body: SmallBody): string {
+    const t = smallBodyTarget(body, this.universe);
+    this.targets.register(t);
+    this.solarLayer.smallBodies.add(t.id, body.elements, body.kind === 'comet');
+    this.markers.set(t.id, 'smallbody');
+    return t.id;
+  }
+
+  /**
+   * Adds an object resolved by CDS Sesame. Reuses the catalogue entry when it
+   * is the same object (so it keeps its 3D rendering); galaxies with a redshift
+   * distance join the extragalactic layer; anything else gets a marker.
+   */
+  addSkyObject(r: SesameResult, query: string): string {
+    const dist = estimateDistance(r);
+    const match = this.matchCatalogue(r, dist?.meters ?? null);
+    if (match) return match;
+    if (dist && r.category === 'galaxy') {
+      const distMly = dist.meters / METERS_PER_LY / 1e6;
+      const t = skyTarget(r, query, dist);
+      const absMag =
+        r.vmag !== undefined ? r.vmag - 5 * Math.log10(dist.meters / METERS_PER_LY / 3.2616 / 10) : -20;
+      const i = this.extragalacticLayer.addGalaxy({
+        name: t.name,
+        ra: r.ra,
+        dec: r.dec,
+        distMly,
+        type: mapMorphology(r.morph),
+        diamKly: galaxyDiameterKly(r.vmag, dist.meters),
+        pa: 0,
+        ba: 0.7,
+        mv: absMag,
+        wiki: t.wiki ?? t.name,
+        group: 'Search result',
+        aliases: [r.id, ...r.aliases].filter((a) => a !== t.name).slice(0, 5),
+      });
+      return `galaxy:${i}`;
+    }
+    const t = skyTarget(r, query, dist);
+    this.targets.register(t);
+    this.markers.set(t.id, 'marker');
+    return t.id;
+  }
+
+  /** Adds a bare RA/Dec direction as a target. */
+  addSkyDirection(ra: number, dec: number): string {
+    const t = directionTarget(ra, dec);
+    this.targets.register(t);
+    this.markers.set(t.id, 'marker');
+    return t.id;
+  }
+
+  /** Same object already in the bundled catalogues (position match, distance sanity check)? */
+  private matchCatalogue(r: SesameResult, meters: number | null): string | null {
+    const sep = (ra: number, dec: number) => {
+      const a = raDecToEquatorial(r.ra, r.dec, 1);
+      const b = raDecToEquatorial(ra, dec, 1);
+      return (Math.acos(Math.min(1, a.dot(b))) * 180) / Math.PI;
+    };
+    const ly = meters !== null ? meters / METERS_PER_LY : null;
+    const close = (catLy: number) => ly === null || (catLy / ly > 0.6 && catLy / ly < 1.7);
+    if (r.category === 'galaxy' || r.category === 'other') {
+      const gal = this.extragalacticLayer.galaxies;
+      for (let i = 0; i < gal.length; i++) {
+        const g = gal[i];
+        if (!g.self && sep(g.ra, g.dec) < 0.05 && close(g.distMly * 1e6)) return `galaxy:${i}`;
+      }
+    }
+    if (r.category !== 'galaxy' && r.category !== 'quasar') {
+      const objs = this.galaxyLayer.objects;
+      for (let i = 0; i < objs.length; i++) {
+        const o = objs[i];
+        if (sep(o.ra, o.dec) < 0.12 && close(o.distLy)) return `object:${i}`;
+      }
+    }
+    const cat = this.stars;
+    if (cat && (r.category === 'star' || r.category === 'other')) {
+      const g = raDecToEquatorial(r.ra, r.dec, 1).applyMatrix3(EQJ_TO_GAL);
+      const cosMax = Math.cos((30 / 3600) * (Math.PI / 180));
+      const pos = cat.positions;
+      for (let i = 1; i < cat.count; i++) {
+        const x = pos[i * 3];
+        const y = pos[i * 3 + 1];
+        const z = pos[i * 3 + 2];
+        const d = Math.hypot(x, y, z);
+        if (d > 0 && (x * g.x + y * g.y + z * g.z) / d > cosMax && close(d)) return `star:${i}`;
+      }
+    }
+    return null;
+  }
+
+  /** Heading (deg from north) and pitch (deg) relative to the nearest body's horizon. */
+  headingPitch(): { heading: number; pitch: number } {
+    const cam = this.camera;
+    const nearest = this.nav.focusBody();
+    const up = this.nav.upAt(nearest.body, cam.position, new Vector3());
+    const north = this.nav.northAxis(nearest.body, new Vector3());
+    const fwd = cam.forward(new Vector3());
+    const pitch = (Math.asin(Math.max(-1, Math.min(1, fwd.dot(up)))) * 180) / Math.PI;
+    const east = new Vector3().crossVectors(north, up).normalize();
+    const northH = new Vector3().crossVectors(up, east).normalize();
+    // Use camera up when looking straight down
+    const hdgVec = Math.abs(pitch) > 80 ? cam.up(new Vector3()) : fwd;
+    const heading = ((Math.atan2(hdgVec.dot(east), hdgVec.dot(northH)) * 180) / Math.PI + 360) % 360;
+    return { heading, pitch };
+  }
+
+  /** The current view as a shareable deep-link state. */
+  currentView(): ViewState {
+    const cam = this.camera;
+    const earth = this.universe.get('earth');
+    const selection = useStore.getState().selection;
+    const target =
+      selection && !selection.startsWith('place:') && !selection.startsWith('view:') ? selection : undefined;
+    if (cam.relativeTo(this.universe, earth, new Vector3()).length() < earth.radius + 40_000_000) {
+      const g = ecefToGeodetic(cam.ecef);
+      const { heading, pitch } = this.headingPitch();
+      return { frame: 'earth', lat: g.lat, lon: g.lon, alt: Math.max(1, g.height), heading, pitch, target };
+    }
+    // Space: relative to the selection, else the nearest body, the Milky Way or the nearest galaxy.
+    let refId = target ?? null;
+    let ref = refId ? this.targets.resolve(refId) : null;
+    if (!ref) {
+      const sunDist = cam.helio.length();
+      if (sunDist < 2 * METERS_PER_LY) refId = `body:${this.nav.focusBody().body.id}`;
+      else if (cam.galactic.length() < 200_000) refId = 'galaxy:milky-way';
+      else {
+        const gal = this.extragalacticLayer.galaxies;
+        const camMly = cam.extragalactic;
+        let best = 0;
+        let bestD = Infinity;
+        for (let i = 0; i < gal.length; i++) {
+          const d = gal[i].position ? gal[i].position!.distanceTo(camMly) : Infinity;
+          if (d < bestD) {
+            bestD = d;
+            best = i;
+          }
+        }
+        refId = gal[best]?.self ? 'galaxy:milky-way' : `galaxy:${best}`;
+      }
+      ref = this.targets.resolve(refId);
+    }
+    if (!ref || !refId) return { frame: 'space', slug: 'sun', distance: cam.helio.length() || 1 };
+    const rel = cam.helio.clone().sub(ref.position(new Vector3()));
+    const sph = cartesianToSpherical(rel);
+    const slug = slugify(ref.name);
+    const bySlug = this.targets.findBySlug(slug, false);
+    return {
+      frame: 'space',
+      slug,
+      distance: Math.max(sph.r, 1),
+      view: { lon: sph.lon, lat: sph.lat },
+      // Catalogue objects are found by slug; only run-time targets need their id in the link.
+      target: bySlug === refId ? undefined : refId,
+    };
   }
 
   /** Starts a cinematic flight to a target id or target. Returns false if unknown. */
@@ -722,6 +914,23 @@ export class Engine {
         out.push(c);
       }
     }
+    // Search results: asteroids/comets, SIMBAD objects, sky coordinates
+    for (const [id, kind] of this.markers) {
+      const t = this.targets.resolve(id);
+      if (!t) continue;
+      const rel = t.position(_markerPos).sub(this.camera.helio);
+      const d = rel.length();
+      if (kind === 'smallbody' && d > 3e13) continue; // beyond ~200 AU the orbit is a speck
+      const c = this.candidate(n++);
+      c.id = id;
+      c.text = t.name;
+      c.kind = kind;
+      c.rel.copy(rel);
+      c.priority = -150;
+      c.alpha = daylightFade;
+      c.distance = t.distanceKnown === false ? Number.POSITIVE_INFINITY : d;
+      out.push(c);
+    }
     // "You are here" once the Solar System is a speck in the galaxy
     if (gl.distanceFromSun > 2_500) {
       const c = this.candidate(n);
@@ -767,16 +976,7 @@ export class Engine {
     else if (cam.anchor.body === 'sun') frame = FRAME_LABELS.helio;
     else frame = FRAME_LABELS.inertial(this.universe.get(cam.anchor.body).def.name);
 
-    // Heading / pitch relative to the nearest body's local horizon
-    const up = this.nav.upAt(nearest.body, cam.position, new Vector3());
-    const north = this.nav.northAxis(nearest.body, new Vector3());
-    const fwd = cam.forward(new Vector3());
-    const pitch = (Math.asin(Math.max(-1, Math.min(1, fwd.dot(up)))) * 180) / Math.PI;
-    const east = new Vector3().crossVectors(north, up).normalize();
-    const northH = new Vector3().crossVectors(up, east).normalize();
-    // Use camera up when looking straight down
-    const hdgVec = Math.abs(pitch) > 80 ? cam.up(new Vector3()) : fwd;
-    const heading = ((Math.atan2(hdgVec.dot(east), hdgVec.dot(northH)) * 180) / Math.PI + 360) % 360;
+    const { heading, pitch } = this.headingPitch();
 
     const fps = this.fpsAccum.time > 0 ? this.fpsAccum.frames / this.fpsAccum.time : 0;
     this.fpsAccum = { frames: 0, time: 0 };

@@ -1,43 +1,112 @@
 /**
- * Earth place search. Uses the `/api/places` Vercel function (Google Places
- * API (New) Text Search, server-side key) and falls back to OpenStreetMap
- * Nominatim — respecting its usage policy: debounced by the caller, at most one
- * request per second, cached, and sent from the browser with its Referer.
+ * Earth place search for the browser. Uses the `/api/places` Vercel function
+ * (Google Places API (New) Autocomplete + Place Details + Text Search with a
+ * server-side key) and falls back to OpenStreetMap Nominatim, respecting its
+ * usage policy: debounced by the caller, at most one request per second,
+ * cached, and sent from the browser with its Referer.
  */
-export interface PlaceResult {
+import { osmKind, KIND_LABEL, type PlaceKind, type Viewport } from '../search/placeFraming';
+
+export interface PlaceSuggestion {
+  placeId: string;
+  main: string;
+  secondary: string;
+  kind: PlaceKind;
+  typeLabel: string;
+}
+
+export interface PlaceDetails {
+  id: string;
   name: string;
-  address?: string;
+  address: string;
   lat: number;
   lon: number;
-  /** Suggested camera altitude (m) from the place's extent. */
-  alt: number;
+  viewport: Viewport | null;
+  kind: PlaceKind;
+  typeLabel: string;
   source: 'google' | 'osm';
 }
 
+/** Which backend answers: Google via /api/places, or OSM when the function is absent (local dev). */
 let backend: 'unknown' | 'google' | 'osm' = 'unknown';
-const cache = new Map<string, PlaceResult[]>();
 let lastNominatim = 0;
+const osmCache = new Map<string, PlaceDetails[]>();
 
-/** Camera altitude for a lat/lon bounding box (degrees). */
-export function altitudeForExtent(south: number, north: number, west: number, east: number): number {
-  const midLat = ((south + north) / 2) * (Math.PI / 180);
-  const dy = Math.abs(north - south) * 111_320;
-  const dx = Math.abs(east - west) * 111_320 * Math.cos(midLat);
-  const size = Math.hypot(dx, dy);
-  return Math.min(Math.max(size * 1.2, 700), 8_000_000);
+export function placesBackend(): 'unknown' | 'google' | 'osm' {
+  return backend;
 }
 
-async function viaApi(q: string, signal?: AbortSignal): Promise<PlaceResult[] | null> {
-  const res = await fetch(`/api/places?q=${encodeURIComponent(q)}`, { signal });
-  if (res.status === 404 || res.status === 501 || res.status === 405) return null;
-  if (!res.ok) throw new Error(`places ${res.status}`);
+/** A fresh Autocomplete session token (billing groups suggestions + one details call). */
+export function newSessionToken(): string {
+  return crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+async function api<T>(params: URLSearchParams, signal?: AbortSignal): Promise<T | null> {
+  const res = await fetch(`/api/places?${params}`, { signal });
   const ct = res.headers.get('content-type') ?? '';
-  if (!ct.includes('json')) return null; // e.g. dev server SPA fallback
-  const j = (await res.json()) as { results?: PlaceResult[] };
-  return j.results ?? [];
+  // 404/405 or an HTML SPA fallback: no function deployed (local dev). 501: no key configured.
+  if (res.status === 404 || res.status === 405 || res.status === 501 || !ct.includes('json')) {
+    backend = 'osm';
+    return null;
+  }
+  if (!res.ok) throw new Error(`places ${res.status}`);
+  backend = 'google';
+  return (await res.json()) as T;
 }
 
-async function viaNominatim(q: string, signal?: AbortSignal): Promise<PlaceResult[]> {
+function bias(params: URLSearchParams, near?: { lat: number; lon: number } | null) {
+  if (near) {
+    params.set('lat', near.lat.toFixed(4));
+    params.set('lng', near.lon.toFixed(4));
+  }
+  params.set('lang', (navigator.language || 'en').slice(0, 12));
+}
+
+/** As-you-type suggestions. Returns null when Google is unavailable (use {@link searchOsm}). */
+export async function autocompletePlaces(
+  q: string,
+  session: string,
+  near?: { lat: number; lon: number } | null,
+  signal?: AbortSignal,
+): Promise<PlaceSuggestion[] | null> {
+  if (backend === 'osm') return null;
+  const params = new URLSearchParams({ q, session });
+  bias(params, near);
+  const j = await api<{ suggestions: PlaceSuggestion[] }>(params, signal);
+  return j ? j.suggestions : null;
+}
+
+/** Details (location + viewport) for a suggestion; ends the Autocomplete session. */
+export async function placeDetails(placeId: string, session?: string): Promise<PlaceDetails> {
+  const params = new URLSearchParams({ id: placeId });
+  if (session) params.set('session', session);
+  bias(params, null);
+  const j = await api<{ place: Omit<PlaceDetails, 'source'> }>(params);
+  if (!j) throw new Error('Place search is unavailable');
+  return { ...j.place, source: 'google' };
+}
+
+/** Full-text search (used when Enter is pressed without picking a suggestion). */
+export async function textSearchPlaces(
+  q: string,
+  near?: { lat: number; lon: number } | null,
+  signal?: AbortSignal,
+): Promise<PlaceDetails[]> {
+  if (backend !== 'osm') {
+    const params = new URLSearchParams({ text: q });
+    bias(params, near);
+    const j = await api<{ results: Omit<PlaceDetails, 'source'>[] }>(params, signal);
+    if (j) return j.results.map((r) => ({ ...r, source: 'google' as const }));
+  }
+  return searchOsm(q, signal);
+}
+
+/** OpenStreetMap Nominatim fallback (≤ 1 request/s, cached). */
+export async function searchOsm(q: string, signal?: AbortSignal): Promise<PlaceDetails[]> {
+  const key = q.trim().toLowerCase();
+  if (key.length < 3) return [];
+  const hit = osmCache.get(key);
+  if (hit) return hit;
   const wait = Math.max(0, lastNominatim + 1100 - Date.now());
   if (wait) await new Promise((r) => setTimeout(r, wait));
   if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
@@ -46,41 +115,31 @@ async function viaNominatim(q: string, signal?: AbortSignal): Promise<PlaceResul
   const res = await fetch(url, { signal, headers: { 'Accept-Language': navigator.language || 'en' } });
   if (!res.ok) throw new Error(`nominatim ${res.status}`);
   const rows = (await res.json()) as Array<{
+    place_id: number;
     display_name: string;
     name?: string;
     lat: string;
     lon: string;
+    category?: string;
+    type?: string;
+    addresstype?: string;
     boundingbox?: [string, string, string, string];
   }>;
-  return rows.map((r) => {
+  const out = rows.map((r): PlaceDetails => {
     const bb = r.boundingbox?.map(Number);
+    const kind = osmKind(r.addresstype, r.category, r.type);
     return {
+      id: `osm:${r.place_id}`,
       name: r.name || r.display_name.split(',')[0],
       address: r.display_name,
       lat: Number(r.lat),
       lon: Number(r.lon),
-      alt: bb ? altitudeForExtent(bb[0], bb[1], bb[2], bb[3]) : 1500,
-      source: 'osm' as const,
+      viewport: bb ? { south: bb[0], north: bb[1], west: bb[2], east: bb[3] } : null,
+      kind,
+      typeLabel: KIND_LABEL[kind],
+      source: 'osm',
     };
   });
-}
-
-export async function searchPlaces(q: string, signal?: AbortSignal): Promise<PlaceResult[]> {
-  const key = q.trim().toLowerCase();
-  if (key.length < 3) return [];
-  const hit = cache.get(key);
-  if (hit) return hit;
-  let results: PlaceResult[] | null = null;
-  if (backend !== 'osm') {
-    try {
-      results = await viaApi(q, signal);
-      backend = results ? 'google' : 'osm';
-    } catch (e) {
-      if ((e as Error).name === 'AbortError') throw e;
-      backend = 'osm';
-    }
-  }
-  if (!results) results = await viaNominatim(q, signal);
-  cache.set(key, results);
-  return results;
+  osmCache.set(key, out);
+  return out;
 }
