@@ -195,6 +195,18 @@ body {
   font-size: 10px;
 }
 
+.hud-note {
+  color: var(--hud-dim);
+  font-size: 0.85em;
+}
+
+.label-structure {
+  color: #c9b8ff;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
 .label-galaxy,
 .label-nebula,
 .label-cluster {

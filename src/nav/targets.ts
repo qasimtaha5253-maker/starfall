@@ -12,13 +12,14 @@ import {
 } from '../engine/frames';
 import { METERS_PER_AU, METERS_PER_LY, METERS_PER_MLY } from '../engine/units';
 import { slugify } from '../state/deeplink';
+import { OBSERVABLE, STRUCTURES, structureTarget } from '../layers/cosmos/structures';
 import {
   stellarRadius,
   temperatureFromColor,
   temperatureFromSpectralType,
 } from '../layers/closeup/starPhysics';
 
-export type TargetKind = 'body' | 'star' | 'galaxy' | 'object' | 'place' | 'smallbody' | 'sky';
+export type TargetKind = 'body' | 'star' | 'galaxy' | 'object' | 'place' | 'smallbody' | 'sky' | 'structure';
 
 /** A geodetic Earth view (deep links, places search, tours). */
 export interface EarthPlace {
@@ -178,6 +179,8 @@ export class TargetRegistry {
         return this.place(rest);
       case 'view':
         return this.view(rest);
+      case 'universe':
+        return structureTarget(id);
       default:
         return null;
     }
@@ -391,6 +394,7 @@ export class TargetRegistry {
         return g.self ? 'galaxy:milky-way' : `galaxy:${i}`;
     }
     if (slug === 'milky-way') return 'galaxy:milky-way';
+    for (const st of [OBSERVABLE, ...STRUCTURES]) if (slugify(st.name) === slug) return st.id;
     const objs = this.src.objects;
     for (let i = 0; i < objs.length; i++) {
       if (slugify(objs[i].name) === slug || objs[i].aliases.some((a) => slugify(a) === slug))

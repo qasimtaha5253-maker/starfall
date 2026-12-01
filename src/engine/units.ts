@@ -8,6 +8,7 @@ export const METERS_PER_LY = 365.25 * 86_400 * SPEED_OF_LIGHT;
 export const METERS_PER_PC = (METERS_PER_AU * 648_000) / Math.PI;
 export const METERS_PER_KLY = METERS_PER_LY * 1e3;
 export const METERS_PER_MLY = METERS_PER_LY * 1e6;
+export const METERS_PER_GLY = METERS_PER_LY * 1e9;
 export const LY_PER_PC = METERS_PER_PC / METERS_PER_LY;
 
 export interface Formatted {
@@ -29,7 +30,7 @@ export function formatNumber(v: number, sig = 3): string {
 
 /**
  * Distance with an automatically chosen unit:
- * m → km → AU → ly → kly → Mly.
+ * m → km → AU → ly → kly → Mly → Gly.
  */
 export function formatDistance(meters: number): Formatted {
   const a = Math.abs(meters);
@@ -38,8 +39,12 @@ export function formatDistance(meters: number): Formatted {
   if (a < 0.1 * METERS_PER_LY) return { value: formatNumber(meters / METERS_PER_AU, 3), unit: 'AU' };
   if (a < METERS_PER_KLY) return { value: formatNumber(meters / METERS_PER_LY, 3), unit: 'ly' };
   if (a < METERS_PER_MLY) return { value: formatNumber(meters / METERS_PER_KLY, 3), unit: 'kly' };
-  return { value: formatNumber(meters / METERS_PER_MLY, 3), unit: 'Mly' };
+  if (a < METERS_PER_GLY) return { value: formatNumber(meters / METERS_PER_MLY, 3), unit: 'Mly' };
+  return { value: formatNumber(meters / METERS_PER_GLY, 3), unit: 'Gly' };
 }
+
+/** Beyond this, distances are comoving (cosmic expansion matters): the HUD says so. */
+export const COMOVING_FROM = METERS_PER_GLY;
 
 /**
  * Speed with an automatically chosen unit:
@@ -53,7 +58,8 @@ export function formatSpeed(metersPerSecond: number): Formatted {
     return { value: formatNumber(metersPerSecond / SPEED_OF_LIGHT, 3), unit: 'c' };
   if (a < METERS_PER_KLY) return { value: formatNumber(metersPerSecond / METERS_PER_LY, 3), unit: 'ly/s' };
   if (a < METERS_PER_MLY) return { value: formatNumber(metersPerSecond / METERS_PER_KLY, 3), unit: 'kly/s' };
-  return { value: formatNumber(metersPerSecond / METERS_PER_MLY, 3), unit: 'Mly/s' };
+  if (a < METERS_PER_GLY) return { value: formatNumber(metersPerSecond / METERS_PER_MLY, 3), unit: 'Mly/s' };
+  return { value: formatNumber(metersPerSecond / METERS_PER_GLY, 3), unit: 'Gly/s' };
 }
 
 export function formatDistanceString(meters: number): string {
@@ -68,7 +74,7 @@ export function formatSpeedString(mps: number): string {
 
 /** Parses "450m", "12.5km", "2.1Mly", "3AU"… into metres. Returns NaN if invalid. */
 export function parseDistance(text: string): number {
-  const m = /^\s*([-+]?\d*\.?\d+(?:e[-+]?\d+)?)\s*(m|km|au|ly|kly|mly|pc|kpc|mpc)?\s*$/i.exec(text);
+  const m = /^\s*([-+]?\d*\.?\d+(?:e[-+]?\d+)?)\s*(m|km|au|ly|kly|mly|gly|pc|kpc|mpc)?\s*$/i.exec(text);
   if (!m) return Number.NaN;
   const v = Number.parseFloat(m[1]);
   switch ((m[2] ?? 'm').toLowerCase()) {
@@ -84,6 +90,8 @@ export function parseDistance(text: string): number {
       return v * METERS_PER_KLY;
     case 'mly':
       return v * METERS_PER_MLY;
+    case 'gly':
+      return v * METERS_PER_GLY;
     case 'pc':
       return v * METERS_PER_PC;
     case 'kpc':
@@ -109,7 +117,9 @@ export function distanceToken(meters: number): string {
             ? meters / METERS_PER_LY
             : f.unit === 'kly'
               ? meters / METERS_PER_KLY
-              : meters / METERS_PER_MLY;
+              : f.unit === 'Mly'
+                ? meters / METERS_PER_MLY
+                : meters / METERS_PER_GLY;
   return `${Number(raw.toPrecision(5))}${f.unit}`;
 }
 

@@ -1,15 +1,18 @@
 import { Matrix3, Matrix4, Quaternion, Vector3 } from 'three';
 import type { BodyState } from '../engine/Universe';
 import { smoothstep } from '../engine/lod';
-import { METERS_PER_MLY } from '../engine/units';
+import { METERS_PER_GLY } from '../engine/units';
 import type { DragButton, GestureHandler } from './InputManager';
 import type { PinchUpdate } from './pinchGesture';
 import type { DeepFocus, NavWorld } from './NavWorld';
 
 /** Minimum eye height above any surface (m). */
 export const MIN_ALTITUDE = 1.7;
-/** Outer limit of the explorable universe (≈ 60 Mly). */
-export const MAX_DISTANCE = 60 * METERS_PER_MLY;
+/**
+ * Outer limit of zooming out: far enough to see the whole observable universe
+ * (46.5 Gly radius) as a ball, even on a portrait phone.
+ */
+export const MAX_DISTANCE = 300 * METERS_PER_GLY;
 const INERTIA_HALF_LIFE = 0.22; // s
 
 /** Minimum altitude above a body: eye height on rocky bodies, above cloud tops / photosphere otherwise. */

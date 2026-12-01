@@ -12,6 +12,7 @@ export type LabelKind =
   | 'place'
   | 'smallbody'
   | 'marker'
+  | 'structure'
   | 'country'
   | 'state'
   | 'city'
