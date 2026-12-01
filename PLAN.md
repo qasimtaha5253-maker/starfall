@@ -491,5 +491,37 @@ src/
     with spread, tap-then-drag, pinch then one finger);
     `pinchGesture.test.ts`; `orbitTouch.test.ts` (constant-altitude pan,
     capped horizon grab, no zoom after a pinch, undo, smooth clamped tilt).
+- **Globe camera (orbit controls, round 4).** Near a body (within 40 radii,
+  body on screen) the orbit camera is a Google-Earth-style rig,
+  `{ target on the surface, distance, heading, tilt }` (`src/nav/GlobeCamera.ts`),
+  and the pose is rebuilt from it every frame — the camera's right axis is
+  horizontal at the target, so there is no roll by construction and the
+  per-frame levelling, re-aiming and slerps are gone.
+  - Zoom (wheel / pinch): distance only. The target slides toward the point
+    under the pointer (stored on the exact raised-ellipsoid surface the ray
+    test uses) and a few correction steps put it back under the pointer to
+    within a hundredth of a pixel. Heading and tilt never change.
+  - One-finger / left drag: moves the target over the surface. On the ground
+    the grabbed point follows the finger (speed capped near the horizon); on
+    space beside the globe the target moves by the same amount per pixel as
+    at the screen centre, so the globe turns the same way wherever the drag
+    starts.
+  - Twist / right-drag horizontal: heading only. Two-finger vertical drag /
+    right-drag vertical / arrow keys: tilt only, clamped between straight down
+    and the altitude's limit and kept above the ground (by distance, never by
+    turning).
+  - Far out the free camera takes over with a seamless hand-off: zoom glides
+    along the pointer ray (zoom-out backs straight away along it, so what is
+    under the pointer stays put; zoom magnetism snaps to a tiny body near the
+    pointer, preferring the one last flown around, so zooming back in from
+    300 Gly lands on Earth); drags orbit a selected deep-sky object or look
+    around. No turn toward the body on zoom-out any more.
+  - The globe state is re-derived from the camera whenever anything else
+    moved it (flights, Street View, deep links), dropping any roll.
+  - Tests (`orbitTouch.test.ts`): wheel zoom in and out at street, city and
+    orbit level keeps heading and tilt to 1e-6 and the point under the cursor
+    under it; 300 m → 14 m street zoom within 0.05 px; a drag starting on
+    Earth and one on space beside it turn the globe the same way; no roll
+    through mixed gestures; pan keeps altitude; undo; smooth clamped tilt.
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).
