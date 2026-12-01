@@ -6,12 +6,14 @@ import { setEngine } from './state/engineApi';
 import { initDeepLinks } from './state/deeplinkSync';
 import { ErrorBoundary } from './ui/ErrorBoundary';
 import { installViewportGuard } from './ui/viewportGuard';
+import { runIntro } from './ui/intro';
 import './ui/styles.css';
 
 const canvas = document.getElementById('starfall-canvas') as HTMLCanvasElement;
 const engine = new Engine(canvas);
 setEngine(engine);
 engine.start();
+runIntro(engine);
 initDeepLinks(engine);
 if (import.meta.env.DEV) (window as unknown as { __starfall: Engine }).__starfall = engine;
 

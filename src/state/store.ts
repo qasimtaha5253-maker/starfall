@@ -73,17 +73,14 @@ export interface StarfallState {
   selection: string | null;
   setSelection: (id: string | null) => void;
   /** Navigation mode. */
-  mode: 'orbit' | 'free' | 'tour' | 'streetview';
-  setMode: (m: 'orbit' | 'free' | 'tour' | 'streetview') => void;
+  mode: 'orbit' | 'free' | 'streetview';
+  setMode: (m: 'orbit' | 'free' | 'streetview') => void;
   /** Name of the flight destination while flying, else null. */
   flying: string | null;
   setFlying: (name: string | null) => void;
   /** Free-flight throttle 0..1. */
   throttle: number;
   setThrottle: (t: number) => void;
-  /** Tour picker visibility. */
-  tourMenuOpen: boolean;
-  setTourMenuOpen: (open: boolean) => void;
   /** Side drawers / dialogs. */
   bookmarksOpen: boolean;
   setBookmarksOpen: (open: boolean) => void;
@@ -139,8 +136,6 @@ export const useStore = create<StarfallState>()((set) => ({
   setFlying: (flying) => set({ flying }),
   throttle: 0.5,
   setThrottle: (throttle) => set({ throttle }),
-  tourMenuOpen: false,
-  setTourMenuOpen: (tourMenuOpen) => set({ tourMenuOpen }),
   bookmarksOpen: false,
   setBookmarksOpen: (bookmarksOpen) =>
     set(bookmarksOpen ? { bookmarksOpen, layersOpen: false } : { bookmarksOpen }),

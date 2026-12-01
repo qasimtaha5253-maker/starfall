@@ -78,6 +78,9 @@ export class EarthGlobe {
   /** True while the sky LUT is in use (camera below the top of the atmosphere). */
   private useLut = false;
   ready = false;
+  /** Resolves once the textures have loaded (or failed and flat shading is used). */
+  readonly whenReady: Promise<void>;
+  private resolveReady!: () => void;
   /** 0..1 cloud visibility (fades out as 3D tiles take over). */
   cloudOpacity = 1;
 
@@ -330,7 +333,8 @@ export class EarthGlobe {
       m.frustumCulled = false;
       this.group.add(m);
     }
-    void this.loadTextures();
+    this.whenReady = new Promise((r) => (this.resolveReady = r));
+    void this.loadTextures().finally(() => this.resolveReady());
   }
 
   private async loadTextures(): Promise<void> {

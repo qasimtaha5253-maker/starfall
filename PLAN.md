@@ -83,7 +83,7 @@ direction all derive from it.
   ∝ log(distance ratio); any input cancels.
 - **Free-flight**: 6-DoF ship. Speed auto-scales with distance to nearest body.
   Soft collision keeps a minimum altitude over every body.
-- **Tours**: JSON keyframes → sequence of fly-tos with captions and holds.
+- **Opening intro** (`IntroFall`): a timed fall from deep space into the start view.
 
 ### 1.5 Data (`scripts/` → `public/data/`)
 
@@ -122,9 +122,7 @@ src/
   nav/               orbit, fly-to paths, free-flight, input
   data/              catalog types, loaders, web worker, body tables
   state/             zustand store, deep links, bookmarks, settings
-  ui/                React HUD overlay
-  audio/             procedural Web Audio ambience
-  tours/             tour engine + JSON tours
+  ui/                React HUD overlay (+ intro.ts, the opening intro)
 ```
 
 ---
@@ -145,9 +143,28 @@ src/
 - [x] **6. Navigation** — fly-to, free-flight (desktop + mobile), collision, cancel.
 - [x] **7. Features** — search, info panels + Wikipedia, bookmarks, deep links;
       plus Earth labels/borders by altitude, layer menu and Street View.
-- [ ] **8. HUD, audio, tours** — full HUD, ambience, 4 tours, cinematic mode, intro.
-- [ ] **9. Polish & ship** — quality tiers, PWA, reduced motion, credits, README,
-      Vercel config, QA pass.
+- [x] **8. Loading intro** (scope changed: the sci-fi HUD redesign, ambient audio,
+      tours and cinematic mode were dropped) — starfield + STARFALL logo that
+      falls into Earth orbit and doubles as the loading screen; "Tour" removed
+      from the mode switcher; the ALT/SPD/REF/FRM/fps readout only with `?diag`.
+- [ ] **9. Gaia Sky-inspired features** (Gaia Sky is MPL 2.0: ideas reimplemented
+      in our own code; any ported file keeps MPL 2.0 + credit in CREDITS.md;
+      every new dataset's licence checked and credited):
+  - [ ] 1. Stars that move: proper motions + radial velocities (HYG, Gaia DR3
+        where available), ±1 Myr time controls with presets, epoch + "Now".
+  - [ ] 2. Constellations: stick figures, IAU boundaries and names, following
+        the moved stars.
+  - [ ] 3. Exoplanets (NASA Exoplanet Archive at build): searchable, orbiting
+        their host stars, info panels.
+  - [ ] 4. Spacecraft: ISS + Hubble (satellite.js, refreshed), JWST, Voyager 1/2,
+        Gaia (JPL Horizons), with orbits / trajectories, labels, panels, search.
+  - [ ] 5. Coordinate grids: equatorial / ecliptic / galactic.
+  - [ ] 6. Eclipses and shadows + "Upcoming eclipses" list.
+  - [ ] 7. Relativistic aberration, Doppler shift and beaming in free flight.
+  - [ ] 8. Photographic star glow, diffraction spikes, subtle lens flare.
+  - [ ] 9. Star colour modes with a legend.
+- [ ] **10. Polish & ship** — installable PWA, quality tiers, in-app credits panel,
+      reduced-motion support, README, final QA.
 
 ---
 
@@ -235,7 +252,7 @@ src/
   ∝ path length S (log-scale), clamped 2.2–14 s; reduced motion ≤ 2 s. Any input
   cancels. Targets are string ids (`body:`, `star:`, `galaxy:`, `object:`,
   `place:lat,lon,alt,heading,pitch;Name`) resolved by `TargetRegistry` — shared
-  by search, info panels, deep links and tours. Free-flight speed = throttle ×
+  by search, info panels, and deep links. Free-flight speed = throttle ×
   altitude (0.02–20 altitudes/s, Shift ×10) with soft collision; mobile gets a
   joystick, thrusters and a throttle slider; desktop uses pointer lock.
 - **Street-level fixes (post-Phase 6, from production feedback).**
@@ -525,3 +542,27 @@ src/
     through mixed gestures; pan keeps altitude; undo; smooth clamped tilt.
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).
+- **Phase 8 re-scoped (user decision):** only the loading intro remains; the
+  sci-fi HUD redesign, ambient audio, the tour system and cinematic mode are
+  dropped (SPEC.md updated). The old Phase 9 polish becomes Phase 10, after a
+  new Phase 9 of Gaia Sky-inspired features.
+- **Opening intro (Phase 8).** `index.html` holds the intro's markup and
+  critical CSS, so the starfield and STARFALL logotype paint before the app's
+  code has loaded; an inline script hides it before first paint for deep links
+  and for later visits in the same session (`sessionStorage`), and
+  `src/ui/intro.ts` applies the same rule. While the Earth textures and the
+  star / galaxy catalogues load (at most 12 s), a 2D-canvas starfield drifts
+  outward. Then the logotype drops away into the centre of the screen and the
+  3D camera falls (`src/nav/IntroFall.ts`): straight down at Toronto from
+  2.4 million km to 20 000 km in 3.2 s (log-altitude, ease-out, heading
+  unwinding 70° → 0), measured in real time so slow phones keep its length.
+  Its last pose is `setInitialView()` itself, so the orbit camera takes over
+  with no jump. The HUD and labels fade in as it lands. Any tap, click, key or
+  wheel skips straight to the start view (captured, so the gesture never also
+  moves the camera). `prefers-reduced-motion`: no fall, the overlay just fades
+  once loaded. Tests: `introFall.test.ts` (ends exactly at the start view,
+  monotonic and decelerating, skip, play rule) and the mobile e2e (the intro
+  appears on a first visit and gets out of the way).
+- **Cleanup:** "Tour" left the mode switcher (Orbit / Free-flight); the
+  altitude / speed / reference / frame / fps readout is a diagnostics aid and
+  only appears with `?diag`.

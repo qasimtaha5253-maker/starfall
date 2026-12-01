@@ -14,6 +14,9 @@ import { Diagnostics } from './Diagnostics';
 import { getEngine } from '../state/engineApi';
 import type { ReactNode } from 'react';
 
+/** The altitude / speed / frame / fps readout is a debugging aid: shown only with `?diag`. */
+const SHOW_READOUT = typeof location !== 'undefined' && new URLSearchParams(location.search).has('diag');
+
 const noteError = (e: Error) => {
   try {
     getEngine().diag.lastError = e.message.slice(0, 120);
@@ -31,7 +34,6 @@ function Safe({ name, children }: { name: string; children: ReactNode }) {
   );
 }
 
-/** Minimal Phase-1 readout; the full sci-fi HUD arrives in Phase 8. */
 export function App() {
   const t = useStore((s) => s.telemetry);
   const streetView = useStore((s) => s.streetView.status !== 'off');
@@ -66,26 +68,28 @@ export function App() {
         <ModeSwitcher />
       </Safe>
       <Diagnostics />
-      <div className="hud-debug mono" hidden={streetView}>
-        <div>
-          ALT {formatDistanceString(t.altitude)}
-          {t.altitude >= COMOVING_FROM && <span className="hud-note"> comoving</span>}
-        </div>
-        <div>SPD {formatSpeedString(t.speed)}</div>
-        <div>REF {t.nearestBody}</div>
-        <div>FRM {t.frame}</div>
-        {t.lat !== null && t.lon !== null && (
+      {SHOW_READOUT && (
+        <div className="hud-debug mono" hidden={streetView}>
           <div>
-            {t.lat.toFixed(4)}°, {t.lon.toFixed(4)}°
+            ALT {formatDistanceString(t.altitude)}
+            {t.altitude >= COMOVING_FROM && <span className="hud-note"> comoving</span>}
           </div>
-        )}
-        <div>
-          HDG {t.heading.toFixed(0)}° PIT {t.pitch.toFixed(0)}°
+          <div>SPD {formatSpeedString(t.speed)}</div>
+          <div>REF {t.nearestBody}</div>
+          <div>FRM {t.frame}</div>
+          {t.lat !== null && t.lon !== null && (
+            <div>
+              {t.lat.toFixed(4)}°, {t.lon.toFixed(4)}°
+            </div>
+          )}
+          <div>
+            HDG {t.heading.toFixed(0)}° PIT {t.pitch.toFixed(0)}°
+          </div>
+          <div>
+            {t.fps.toFixed(0)} fps · {t.layers} layers
+          </div>
         </div>
-        <div>
-          {t.fps.toFixed(0)} fps · {t.layers} layers
-        </div>
-      </div>
+      )}
     </div>
   );
 }
