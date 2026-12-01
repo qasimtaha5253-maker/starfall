@@ -21,6 +21,8 @@ export class EarthOverlayLayer extends Layer {
   readonly unitMeters = 1;
   private readonly root = new Group();
   private lines: LineSegments | null = null;
+  /** Street View panoramas (absolute ECEF children), drawn before the borders. */
+  readonly panoRoot = new Group();
   private readonly material: ShaderMaterial;
   /** User toggle (layer menu). */
   showBorders = true;
@@ -28,6 +30,7 @@ export class EarthOverlayLayer extends Layer {
   constructor() {
     super();
     this.scene.add(this.root);
+    this.root.add(this.panoRoot);
     this.material = new ShaderMaterial({
       uniforms: {
         uCamEcef: { value: new Vector3() },
@@ -126,13 +129,18 @@ export class EarthOverlayLayer extends Layer {
     const coast = 0.5 * low * far;
     const country = 0.85 * low * far;
     const state = 0.45 * smoothstep(12_000, 40_000, alt) * (1 - smoothstep(3_000_000, 7_000_000, alt));
-    this.active = this.showBorders && this.lines !== null && coast + country + state > 0.004;
+    const borders = this.showBorders && this.lines !== null && coast + country + state > 0.004;
+    const pano = this.panoRoot.children.some((c) => c.visible);
+    this.active = borders || pano;
     if (!this.active) return;
+    if (this.lines) this.lines.visible = borders;
     const u = this.material.uniforms;
     u.uOpacity.value.set(coast, country, state);
     u.uCamEcef.value.copy(cam.ecef);
     this.root.position.copy(cam.ecef).negate();
     this.root.updateMatrixWorld(true);
-    this.syncCamera(ctx, cam.quatEcef, Math.max(1, alt * 0.05), Math.max(alt * 4, 2e7));
+    // Near plane from the height above the ground when a panorama is up (it sits ~900 m out).
+    const near = pano ? 0.5 : Math.max(1, alt * 0.05);
+    this.syncCamera(ctx, cam.quatEcef, near, Math.max(alt * 4, 2e7));
   }
 }

@@ -143,7 +143,8 @@ src/
 - [x] **5. Galaxy & beyond** — Milky Way backdrop + exterior model, Local Group,
       transitions. Acceptance test: CN Tower → Local Group → back.
 - [x] **6. Navigation** — fly-to, free-flight (desktop + mobile), collision, cancel.
-- [ ] **7. Features** — search, info panels + Wikipedia, bookmarks, deep links.
+- [x] **7. Features** — search, info panels + Wikipedia, bookmarks, deep links;
+      plus Earth labels/borders by altitude, layer menu and Street View.
 - [ ] **8. HUD, audio, tours** — full HUD, ambience, 4 tours, cinematic mode, intro.
 - [ ] **9. Polish & ship** — quality tiers, PWA, reduced motion, credits, README,
       Vercel config, QA pass.
@@ -315,5 +316,24 @@ src/
     screen. OSM attribution is shown while they are visible.
   - Layer menu: Borders / Cities & places / Street names (persisted). Tapping an
     Earth label flies there.
+- **Phase 7c — Street View.**
+  - Uses the Map Tiles API Street View endpoints with the same browser key as the
+    3D tiles (no Maps JavaScript API): a `streetview` session, metadata by
+    location (60 m, then 400 m) or pano id, and 512-px tiles.
+  - The panorama is rendered in three.js as one sphere patch per tile (900 m
+    radius, ENU frame, centre column = pano heading, tilt corrected about the
+    lateral axis): zoom 2 first, then the sharpest zoom the GPU/tier allows
+    (3 on low, else 4) drawn on top as tiles arrive — no giant texture uploads.
+  - Pegman button (near the ground, key present) or `P`: the camera flies to eye
+    level (ground from the tiles + 2.6 m) at the nearest panorama, then
+    cross-fades in. Drag to look, wheel/pinch to zoom, on-screen arrows,
+    ↑/↓ (or W/S) to step to linked panoramas with a cross-fade and a short glide,
+    ←/→ to turn, Esc or the exit button to fade out and fly back up.
+  - Attribution while a panorama is up: "Google Maps", the panorama's copyright
+    and a "Report a problem with this image" link (bottom right), plus the
+    capture date and address.
+  - Behind an opaque panorama all other layers are skipped.
+  - Verified with mocked Map Tiles responses (synthetic N/E/S/W panorama) in
+    headless Chromium; real imagery needs the production key.
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).
