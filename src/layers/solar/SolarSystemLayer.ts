@@ -14,6 +14,7 @@ import { createBodyMaterial } from './bodyMaterial';
 import { EarthGlobe } from './EarthGlobe';
 import { OrbitLines } from './OrbitLines';
 import { SaturnRings } from './SaturnRings';
+import { SmallBodies } from './SmallBodies';
 import { SunCorona } from './SunCorona';
 
 /** Per-body render state. */
@@ -65,6 +66,8 @@ export class SolarSystemLayer extends Layer {
   readonly corona: SunCorona;
   readonly orbits: OrbitLines;
   readonly belt: AsteroidBelt;
+  /** Asteroids and comets added from search. */
+  readonly smallBodies = new SmallBodies();
   /** User toggle for orbit lines. */
   showOrbits = true;
 
@@ -120,6 +123,7 @@ export class SolarSystemLayer extends Layer {
     this.scene.add(this.orbits.group);
     this.belt = new AsteroidBelt(asteroidCount);
     this.scene.add(this.belt.points);
+    this.scene.add(this.smallBodies.group);
 
     this.scene.add(this.impostors.points);
     void this.loadTextures();
@@ -261,6 +265,14 @@ export class SolarSystemLayer extends Layer {
     this.belt.points.position.copy(_sunRel).multiplyScalar(-1 / METERS_PER_KM);
     this.belt.update((ctx.time.date.getTime() - J2000_MS) / 86_400_000, beltOpacity * 0.3, ctx.pixelRatio);
 
+    // Searched asteroids/comets: visible from space, hidden near the ground and in daylight.
+    this.smallBodies.update(
+      _tmp.copy(_sunRel).multiplyScalar(-1 / METERS_PER_KM),
+      ctx.time.tt + 2451545.0,
+      logFadeIn(earth.distance, 2e7, 2e8) * (1 - ctx.skyBrightness),
+      ctx.pixelRatio,
+    );
+
     const near = Math.max(1e-7, (nearestSurface / METERS_PER_KM) * 0.25);
     const far = Math.max(1e10, (farthest / METERS_PER_KM) * 4);
     this.syncCamera(ctx, camera.quatEcl, near, far);
@@ -274,5 +286,6 @@ export class SolarSystemLayer extends Layer {
     this.corona.dispose();
     this.orbits.dispose();
     this.belt.dispose();
+    this.smallBodies.dispose();
   }
 }

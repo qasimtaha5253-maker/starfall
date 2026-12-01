@@ -26,6 +26,7 @@ export const TILES_FADE_END = 1_200_000;
 const _sun = new Vector3();
 const _up = new Vector3();
 const _down = new Vector3();
+const _probe = new Vector3();
 
 /**
  * Earth layer: Earth-centred Earth-fixed frame, metres.
@@ -46,6 +47,8 @@ export class EarthLayer extends Layer {
   private readonly lastTerrainProbe = new Vector3(Infinity, 0, 0);
   private sinceProbe = 0;
   private readonly geo = { lat: 0, lon: 0, height: 0 };
+  /** Camera ECEF at the last update (the tiles' world origin). */
+  private readonly lastCameraEcef = new Vector3();
 
   constructor(
     private readonly renderer: WebGLRenderer,
@@ -82,6 +85,7 @@ export class EarthLayer extends Layer {
       return;
     }
     this.ecefRoot.position.copy(cam.ecef).negate();
+    this.lastCameraEcef.copy(cam.ecef);
     this.ecefRoot.updateMatrixWorld(true);
     const near = Math.max(0.3, Math.min(Math.max(altitude, 1) * 0.02, 2_000));
     this.syncCamera(ctx, cam.quatEcef, near, 3e7);
@@ -112,6 +116,20 @@ export class EarthLayer extends Layer {
       const d = this.tiles.raycast(_down.copy(_up).negate());
       this.terrainHeight = d >= 0 ? altitude - d : null;
     }
+  }
+
+  /**
+   * Terrain height (m above the ellipsoid) at a geodetic point from the loaded
+   * 3D tiles (cast down from 9 km), or null where no tile is loaded yet.
+   */
+  groundHeightAt(lat: number, lon: number): number | null {
+    if (!this.active || !this.tiles.hasVisibleTiles) return null;
+    const start = 9_000;
+    const top = geodeticToEcef(lat, lon, start, _probe);
+    const origin = top.sub(this.lastCameraEcef);
+    geodeticUp(geodeticToEcef(lat, lon, 0, _down), _down).negate();
+    const d = this.tiles.raycast(_down, origin);
+    return d >= 0 && d < start + 500 ? start - d : null;
   }
 
   /** Distance along an ECEF direction from the camera to the first tile hit, or -1. */

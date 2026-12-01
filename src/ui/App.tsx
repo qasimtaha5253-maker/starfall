@@ -3,6 +3,11 @@ import { formatDistanceString, formatSpeedString } from '../engine/units';
 import { Attribution, DevNotice } from './Attribution';
 import { FreeFlightControls } from './FreeFlightControls';
 import { ModeSwitcher } from './ModeSwitcher';
+import { SearchBar } from './SearchBar';
+import { InfoPanel } from './InfoPanel';
+import { BookmarksDrawer } from './BookmarksDrawer';
+import { CreditsPanel } from './CreditsPanel';
+import { Toolbar } from './Toolbar';
 
 /** Minimal Phase-1 readout; the full sci-fi HUD arrives in Phase 8. */
 export function App() {
@@ -10,8 +15,13 @@ export function App() {
   return (
     <div className="hud">
       <div className="hud-logo">STARFALL</div>
+      <SearchBar />
+      <Toolbar />
       <DevNotice />
       <Attribution />
+      <BookmarksDrawer />
+      <InfoPanel />
+      <CreditsPanel />
       <FreeFlightControls />
       <ModeSwitcher />
       <div className="hud-debug mono">

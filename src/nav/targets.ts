@@ -11,8 +11,9 @@ import {
   geodeticToEcef,
 } from '../engine/frames';
 import { METERS_PER_AU, METERS_PER_LY, METERS_PER_MLY } from '../engine/units';
+import { slugify } from '../state/deeplink';
 
-export type TargetKind = 'body' | 'star' | 'galaxy' | 'object' | 'place';
+export type TargetKind = 'body' | 'star' | 'galaxy' | 'object' | 'place' | 'smallbody' | 'sky';
 
 /** A geodetic Earth view (deep links, places search, tours). */
 export interface EarthPlace {
@@ -24,6 +25,17 @@ export interface EarthPlace {
   heading?: number;
   /** Degrees, −90 = straight down (default −35). */
   pitch?: number;
+  /**
+   * Terrain height (m above the ellipsoid) at the place, refined from the 3D
+   * tiles as the camera approaches (0 until known).
+   */
+  ground?: number;
+  /**
+   * When set, `alt` is the camera's own height above the ellipsoid and the
+   * target is the exact camera pose (deep links / bookmarks) rather than a
+   * point on the ground to look at.
+   */
+  exactCamera?: boolean;
 }
 
 /** Everything the UI and navigation need to know about an object. */
@@ -51,6 +63,14 @@ export interface Target {
   diameter?: number;
   facts: Record<string, string>;
   place?: EarthPlace;
+  /** Camera look direction (ecliptic, unit) on arrival; default: along the approach. */
+  arrivalDirection?: Vector3;
+  /** False when the object's distance is unknown and an assumed one is used. */
+  distanceKnown?: boolean;
+  /** Extra line for the info panel (e.g. how the distance was estimated). */
+  note?: string;
+  /** Search text that found it (used as a Wikipedia title fallback). */
+  query?: string;
 }
 
 const BODY_TYPES: Record<string, string> = {
@@ -114,13 +134,29 @@ export interface TargetSources {
  * "place:48.858,2.294,600,0,-30;Eiffel Tower") to live {@link Target}s.
  */
 export class TargetRegistry {
+  /** Targets created at run time (search results: asteroids, SIMBAD objects, coordinates). */
+  private readonly dynamic = new Map<string, Target>();
+
   constructor(private readonly src: TargetSources) {}
+
+  /** Registers (or replaces) a run-time target; returns its id. */
+  register(target: Target): string {
+    this.dynamic.set(target.id, target);
+    return target.id;
+  }
+
+  /** Run-time targets, in registration order. */
+  dynamicTargets(): IterableIterator<Target> {
+    return this.dynamic.values();
+  }
 
   private earthDistance(p: Vector3): number {
     return p.distanceTo(this.src.universe.get('earth').position);
   }
 
   resolve(id: string): Target | null {
+    const dyn = this.dynamic.get(id);
+    if (dyn) return dyn;
     const [kind, rest] = splitId(id);
     switch (kind) {
       case 'body':
@@ -133,6 +169,8 @@ export class TargetRegistry {
         return this.object(Number(rest));
       case 'place':
         return this.place(rest);
+      case 'view':
+        return this.view(rest);
       default:
         return null;
     }
@@ -258,27 +296,96 @@ export class TargetRegistry {
     const p = parsePlaceSpec(spec);
     if (!p) return null;
     const u = this.src.universe;
-    const ecef = geodeticToEcef(p.place.lat, p.place.lon, 0);
+    const pl = p.place;
+    const ecef = new Vector3();
     return {
       id: `place:${spec}`,
       kind: 'place',
-      name: p.name ?? `${p.place.lat.toFixed(4)}°, ${p.place.lon.toFixed(4)}°`,
+      name: p.name ?? `${pl.lat.toFixed(4)}°, ${pl.lon.toFixed(4)}°`,
       type: 'Place on Earth',
       wiki: p.name,
       position: (out = new Vector3()) => {
         const earth = u.get('earth');
+        geodeticToEcef(pl.lat, pl.lon, pl.ground ?? 0, ecef);
         return out.copy(ecef).applyMatrix3(earth.rotation).add(earth.position);
       },
       radius: 0,
-      viewDistance: p.place.alt,
+      viewDistance: pl.alt,
       anchorBody: 'earth',
       distanceFromEarth: () => 0,
       facts: {
-        Latitude: `${p.place.lat.toFixed(4)}°`,
-        Longitude: `${p.place.lon.toFixed(4)}°`,
+        Latitude: `${pl.lat.toFixed(4)}°`,
+        Longitude: `${pl.lon.toFixed(4)}°`,
       },
-      place: p.place,
+      place: pl,
     };
+  }
+
+  /**
+   * "view:lat,lon,alt,heading,pitch[;Name]" — an exact Earth camera pose
+   * (camera height above the ellipsoid, heading, pitch), used by deep links
+   * and bookmarks. The target point sits `d` ahead of the camera so a fly-to
+   * ends exactly at the pose.
+   */
+  private view(spec: string): Target | null {
+    const p = parsePlaceSpec(spec);
+    if (!p) return null;
+    const u = this.src.universe;
+    const pl: EarthPlace = { ...p.place, exactCamera: true };
+    const { east, north, up } = placeBasis(pl);
+    const h = ((pl.heading ?? 0) * Math.PI) / 180;
+    const pt = ((pl.pitch ?? -35) * Math.PI) / 180;
+    const fwd = north
+      .multiplyScalar(Math.cos(h) * Math.cos(pt))
+      .addScaledVector(east, Math.sin(h) * Math.cos(pt))
+      .addScaledVector(up, Math.sin(pt));
+    const d = Math.min(Math.max(pl.alt * 0.5, 50), 2_000_000);
+    const focus = geodeticToEcef(pl.lat, pl.lon, pl.alt).addScaledVector(fwd, d);
+    return {
+      id: `view:${spec}`,
+      kind: 'place',
+      name: p.name ?? `${pl.lat.toFixed(4)}°, ${pl.lon.toFixed(4)}°`,
+      type: 'Saved view',
+      position: (out = new Vector3()) => {
+        const earth = u.get('earth');
+        return out.copy(focus).applyMatrix3(earth.rotation).add(earth.position);
+      },
+      radius: 0,
+      viewDistance: d,
+      anchorBody: 'earth',
+      distanceFromEarth: () => 0,
+      facts: {
+        Latitude: `${pl.lat.toFixed(4)}°`,
+        Longitude: `${pl.lon.toFixed(4)}°`,
+      },
+      place: pl,
+    };
+  }
+
+  /**
+   * Finds a catalogue object by URL slug ("mars", "andromeda-galaxy", "sirius").
+   * Returns its target id, or null.
+   */
+  findBySlug(slug: string, includeDynamic = true): string | null {
+    const u = this.src.universe;
+    for (const b of u.bodies)
+      if (slugify(b.def.name) === slug || b.def.id === slug) return `body:${b.def.id}`;
+    const gal = this.src.galaxies;
+    for (let i = 0; i < gal.length; i++) {
+      const g = gal[i];
+      if (slugify(g.name) === slug || g.aliases.some((a) => slugify(a) === slug))
+        return g.self ? 'galaxy:milky-way' : `galaxy:${i}`;
+    }
+    if (slug === 'milky-way') return 'galaxy:milky-way';
+    const objs = this.src.objects;
+    for (let i = 0; i < objs.length; i++) {
+      if (slugify(objs[i].name) === slug || objs[i].aliases.some((a) => slugify(a) === slug))
+        return `object:${i}`;
+    }
+    const star = this.src.stars?.names.find((n) => slugify(n.n) === slug || (n.d && slugify(n.d) === slug));
+    if (star) return `star:${star.i}`;
+    if (includeDynamic) for (const t of this.dynamic.values()) if (slugify(t.name) === slug) return t.id;
+    return null;
   }
 
   /** Index of a named star by display name (case-insensitive). */

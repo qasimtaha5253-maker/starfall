@@ -271,5 +271,30 @@ src/
   - Moons: JPL Planetary Satellite Mean Elements (Laplace / equatorial /
     ecliptic frames, apsidal and nodal precession) for the 16 non-Galilean moons;
     the Moon and the Galilean moons keep astronomy-engine.
+- **Phase 7a — search, info panels, bookmarks, deep links.**
+  - One search bar: bundled catalogues first (Fuse.js, instant), then Google
+    Places (New) Autocomplete → Place Details through `/api/places` (server key,
+    session tokens, per-IP rate limit, short private cache only — Places content
+    may not be cached by intermediaries), JPL SBDB through `/api/sbdb` (it sends
+    no CORS headers; exact lookups ~1 s, name-prefix regex ~4 s), CDS Sesame
+    from the browser (CDS refuses cloud IPs; same endpoints and mirrors as CDS's
+    Aladin Lite), and lat/lon or RA/Dec coordinates. Results are grouped
+    Earth / Solar System / Stars / Deep Sky, best group first.
+  - Place framing by type (country → straight down from orbit, city → ~30 km,
+    street → ~600 m, address → ~220 m) and, during the approach, the target's
+    ground height is refined from the 3D tiles so close views don't end
+    underground.
+  - Sesame results reuse a catalogue object when position (and distance)
+    match; otherwise galaxies with a redshift distance (comoving, H₀ = 70,
+    Ωm = 0.3) join the extragalactic layer, and anything else gets a marker.
+    Unknown distance: the camera flies out along the line of sight to an assumed
+    distance and the info panel says so.
+  - SBDB elements are requested with `full-prec` (the default output is rounded
+    to ~4 significant digits — the asteroid catalogue now uses it too) and
+    propagated with a two-body solver (elliptic, parabolic, hyperbolic).
+  - Deep links: the hash follows the view (replaceState, 1 Hz) and links fly to
+    their view on load; run-time objects carry their id (`/t/sbdb:1`).
+    Bookmarks are saved links in localStorage with rename/delete.
+  - The Vite dev server serves `api/*` through the same handlers.
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).
