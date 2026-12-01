@@ -16,6 +16,9 @@ import { ExtragalacticLayer, type GalaxyRecord } from '../layers/extragalactic/E
 import { GalaxyLayer, type NotableObject } from '../layers/galaxy/GalaxyLayer';
 import type { MilkyWayParticles } from '../layers/galaxy/milkyWayParticles';
 import { EarthLayer } from '../layers/earth/EarthLayer';
+import { EarthOverlayLayer } from '../layers/earth/EarthOverlayLayer';
+import { EarthLabels } from '../layers/earth/EarthLabels';
+import { decodeEarthLines, type EarthLabels as EarthLabelData } from '../data/earthData';
 import { InputManager } from '../nav/InputManager';
 import { NavWorld } from '../nav/NavWorld';
 import { OrbitController } from '../nav/OrbitController';
@@ -36,6 +39,7 @@ import { estimateDistance, galaxyDiameterKly, mapMorphology, type SesameResult }
 import { directionTarget, skyTarget, smallBodyTarget } from '../search/skyTargets';
 import { cartesianToSpherical, raDecToEquatorial, EQJ_TO_GAL } from './frames';
 import { slugify, type ViewState } from '../state/deeplink';
+import { placeFraming, type PlaceKind } from '../search/placeFraming';
 
 const TELEMETRY_INTERVAL = 0.1; // s
 const _labelDir = new Vector3();
@@ -87,6 +91,8 @@ export class Engine {
   quality: QualitySettings = QUALITY_PRESETS[initialTier()];
 
   readonly earthLayer: EarthLayer;
+  readonly earthOverlay: EarthOverlayLayer;
+  readonly earthLabels: EarthLabels;
   readonly solarLayer: SolarSystemLayer;
   readonly starsLayer: StarsLayer;
   readonly extragalacticLayer: ExtragalacticLayer;
@@ -149,6 +155,8 @@ export class Engine {
       imageryLevels: Number(import.meta.env.VITE_IMAGERY_LEVELS) || undefined,
       debugFixture: new URLSearchParams(location.search).has('debug'),
     });
+    this.earthOverlay = new EarthOverlayLayer();
+    this.earthLabels = new EarthLabels(this.earthLayer);
     this.layered = new LayeredRenderer(this.renderer);
     for (const l of this.layers) this.layered.add(l);
     this.postfx = new PostFX(this.renderer, this.layered, this.quality);
@@ -223,7 +231,14 @@ export class Engine {
   }
 
   get layers(): Layer[] {
-    return [this.extragalacticLayer, this.galaxyLayer, this.starsLayer, this.solarLayer, this.earthLayer];
+    return [
+      this.extragalacticLayer,
+      this.galaxyLayer,
+      this.starsLayer,
+      this.solarLayer,
+      this.earthLayer,
+      this.earthOverlay,
+    ];
   }
 
   /** Loads catalogues lazily; big binaries are parsed / generated in workers. */
@@ -249,6 +264,14 @@ export class Engine {
         this.solarLayer.belt.setRealOrbits(new Float32Array(buf, 24, count * 8), epochJd - 2451545.0, max);
       })
       .catch(() => placeholder('Asteroid orbits (JPL SBDB)'));
+    void fetch(`${base}data/earth-lines.bin`)
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status)))
+      .then((buf) => this.earthOverlay.setLines(decodeEarthLines(buf)))
+      .catch(() => placeholder('Borders and coastlines (Natural Earth)'));
+    void fetch(`${base}data/earth-labels.json`)
+      .then((r) => (r.ok ? (r.json() as Promise<EarthLabelData>) : Promise.reject(r.status)))
+      .then((d) => this.earthLabels.setData(d))
+      .catch(() => placeholder('Country and city labels (Natural Earth)'));
     const galaxies = fetch(`${base}data/galaxies.json`)
       .then((r) => r.json() as Promise<GalaxyRecord[]>)
       .then((g) => this.extragalacticLayer.setGalaxies(g))
@@ -490,6 +513,8 @@ export class Engine {
     this.solarLayer.earthGlobe.cloudOpacity = this.earthLayer.tiles.hasVisibleTiles
       ? 1 - this.earthLayer.tilesWeight
       : 1;
+    const overlays = useStore.getState().overlays;
+    this.earthOverlay.showBorders = overlays.borders;
     for (const l of this.layers) l.update(ctx);
     this.probePlaceGround(dt);
     this.postfx.setSkyBrightness(ctx.skyBrightness);
@@ -729,6 +754,32 @@ export class Engine {
   /** Tap: select + fly to labelled objects/bodies; double-tap on Earth flies closer to that spot. */
   private handleTap(x: number, y: number, double: boolean): void {
     const labelId = this.labels.hitTest(x, y);
+    const earthLabel = labelId?.startsWith('earth:') ? this.earthLabels.lookup(labelId) : null;
+    if (earthLabel) {
+      const kinds: Record<string, PlaceKind> = {
+        country: 'country',
+        state: 'region',
+        city: 'city',
+        locality: 'neighbourhood',
+        street: 'street',
+      };
+      const kind = kinds[earthLabel.kind] ?? 'place';
+      const f = placeFraming(kind);
+      const id = `place:${placeSpec({ lat: earthLabel.lat, lon: earthLabel.lon, alt: f.distance, heading: 0, pitch: f.pitch }, earthLabel.name)}`;
+      const t = this.targets.resolve(id);
+      if (t) {
+        t.type =
+          earthLabel.kind === 'locality'
+            ? 'Neighbourhood'
+            : earthLabel.kind[0].toUpperCase() + earthLabel.kind.slice(1);
+        if (earthLabel.kind === 'street' || earthLabel.kind === 'locality')
+          t.note = 'Name from OpenStreetMap';
+        this.targets.register(t);
+        this.select(id);
+        this.flyTo(id);
+      }
+      return;
+    }
     if (labelId) {
       this.select(labelId);
       this.flyTo(labelId);
@@ -776,6 +827,8 @@ export class Engine {
     }
     c.offsetPx = 0;
     c.distance = Number.POSITIVE_INFINITY;
+    c.along = undefined;
+    c.surface = false;
     return c;
   }
 
@@ -812,6 +865,7 @@ export class Engine {
     const dir = _labelDir.copy(c.rel).normalize();
     for (const o of occ) {
       if (c.id === `body:${o.id}`) continue;
+      if (c.surface && o.id === 'earth') continue; // does its own horizon test
       const origin = _labelOrigin.copy(o.centre).negate().applyMatrix3(o.inv);
       const d = _labelDir2.copy(dir).applyMatrix3(o.inv);
       const t = intersectRayEllipsoid(origin, d, o.a, o.b);
@@ -942,6 +996,34 @@ export class Engine {
       c.alpha = Math.min(1, gl.distanceFromSun / 10_000 + 0.3) * (1 - ex.milkyWayImpostor * 0.8);
       out.push(c);
     }
+    // Earth: countries, provinces, cities, neighbourhoods and streets by altitude.
+    const earth = this.universe.get('earth');
+    const camEarth = this.camera.relativeTo(this.universe, earth, _labelOrigin).length();
+    if (camEarth < earth.radius + 60_000_000) {
+      const g = ecefToGeodetic(this.camera.ecef);
+      this.earthLabels.gather(
+        this.camera.ecef,
+        g.lat,
+        g.lon,
+        g.height,
+        earth.rotation,
+        this.earthLayer.terrainHeight,
+        useStore.getState().overlays,
+        (e) => {
+          const c = this.candidate(n++);
+          c.id = e.id;
+          c.text = e.text;
+          c.kind = e.kind;
+          c.rel.copy(e.rel);
+          c.along = e.along;
+          c.surface = true;
+          c.priority = e.priority;
+          c.alpha = e.alpha;
+          c.distance = e.distance;
+          out.push(c);
+        },
+      );
+    } else this.earthLabels.osmVisible = false;
     // Hide anything below the horizon or behind a planet/moon.
     const occ = this.labelOccluders();
     let w = 0;
@@ -996,5 +1078,6 @@ export class Engine {
       simTime: this.clock.ms,
     });
     useStore.getState().setAttribution(this.earthLayer.attribution());
+    useStore.getState().setOsmVisible(this.earthLabels.osmVisible);
   }
 }

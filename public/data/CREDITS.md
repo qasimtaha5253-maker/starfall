@@ -35,6 +35,7 @@ shared under the same CC BY-SA 3.0 IGO licence.
 | Notable objects (`data/objects.json`) | Curated list (`scripts/data-notable-objects.mjs`); positions and sizes refined from OpenNGC where available | Facts / CC BY-SA 4.0 (OpenNGC) |
 | Asteroids, trans-Neptunian objects and Trojans (`data/asteroids.bin`) | JPL Small-Body Database query API (<https://ssd-api.jpl.nasa.gov/sbdb_query.api>): the 40 000 brightest numbered and unnumbered asteroids by absolute magnitude H (osculating elements). Courtesy NASA/JPL-Caltech. | Public (U.S. Government work, NASA/JPL) |
 | Moon orbits (`data/moons.json`) | JPL Solar System Dynamics — Planetary Satellite Mean Elements (<https://ssd.jpl.nasa.gov/sats/elem/>). Courtesy NASA/JPL-Caltech. | Public (U.S. Government work, NASA/JPL) |
+| Coastlines, country and province borders (`data/earth-lines.bin`); country, province and city labels (`data/earth-labels.json`) | Natural Earth (naturalearthdata.com, via the nvkelso/natural-earth-vector GitHub mirror): 1:50m coastline and countries, 1:10m boundary lines, admin-1 label points and populated places. Made with Natural Earth. | Public domain |
 | Milky Way spiral arms (exterior model) | Logarithmic-spiral fits from Reid et al. (2014, ApJ 783, 130), Table 2 | Published parameters; attribution given |
 | Planet, Moon and Sun positions | astronomy-engine (Don Cross) | MIT |
 
@@ -46,6 +47,7 @@ shared under the same CC BY-SA 3.0 IGO licence.
 | OpenStreetMap Nominatim | Fallback place search when Google is not configured | © OpenStreetMap contributors, ODbL; Nominatim usage policy (≤ 1 request/s) |
 | CDS Sesame name resolver (SIMBAD, NED, VizieR) | Finding any named star, nebula, cluster or galaxy | "This research has made use of the SIMBAD database and the Sesame name resolver, operated at CDS, Strasbourg, France." "This research has made use of the NASA/IPAC Extragalactic Database (NED), which is funded by NASA and operated by the California Institute of Technology." |
 | JPL Small-Body Database API | Asteroid and comet search, orbits and physical data (via `/api/sbdb`) | Courtesy NASA/JPL-Caltech (public) |
+| OpenFreeMap vector tiles (OpenMapTiles schema) | Street and neighbourhood names near the ground | Data © OpenStreetMap contributors (ODbL); tiles by OpenFreeMap, © OpenMapTiles. Attribution shown in-app while these labels are visible |
 | Wikipedia REST API | Info panel summaries and thumbnails | Text CC BY-SA 4.0 (linked to the article); images under their own licences |
 
 ## Software

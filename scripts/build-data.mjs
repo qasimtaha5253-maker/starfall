@@ -8,6 +8,7 @@ import { buildStars } from './build-stars.mjs';
 import { buildGalaxies } from './build-galaxies.mjs';
 import { buildAsteroids } from './build-asteroids.mjs';
 import { buildMoons } from './build-moons.mjs';
+import { buildEarth } from './build-earth.mjs';
 import { writeManifest } from './manifest.mjs';
 import { CACHE, log, warn, warnings } from './lib/util.mjs';
 
@@ -31,6 +32,7 @@ await step('stars', buildStars);
 await step('galaxies', buildGalaxies);
 await step('asteroids', buildAsteroids);
 await step('moons', buildMoons);
+await step('earth', buildEarth);
 await writeManifest({ sources });
 
 if (warnings.length) {

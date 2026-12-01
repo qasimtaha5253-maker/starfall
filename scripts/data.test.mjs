@@ -67,3 +67,85 @@ describe('JPL mean elements table', () => {
     expect(missing).toContain('Titan');
   });
 });
+
+describe('Natural Earth lines', () => {
+  it('simplifies, densifies and round-trips through the binary format', async () => {
+    const { simplify, encodeLines, densify, chainLines } = await import('./build-earth.mjs');
+    const chained = chainLines([
+      {
+        type: 2,
+        points: [
+          [0, 0],
+          [1, 0],
+        ],
+      },
+      {
+        type: 2,
+        points: [
+          [2, 0],
+          [1, 0],
+        ],
+      },
+      {
+        type: 1,
+        points: [
+          [1, 0],
+          [1, 1],
+        ],
+      },
+    ]);
+    expect(chained).toHaveLength(2);
+    expect(chained.find((l) => l.type === 2).points).toEqual([
+      [0, 0],
+      [1, 0],
+      [2, 0],
+    ]);
+    const { decodeEarthLines } = await import('../src/data/earthData.ts');
+    const line = [
+      [0, 0],
+      [0.5, 0.0001],
+      [1, 0],
+      [1, 1],
+    ];
+    expect(simplify(line, 0.01)).toEqual([
+      [0, 0],
+      [1, 0],
+      [1, 1],
+    ]);
+    expect(
+      densify(
+        [
+          [-120, 49],
+          [-95, 49],
+        ],
+        1,
+      ),
+    ).toHaveLength(26);
+    const buf = encodeLines([
+      {
+        type: 1,
+        points: [
+          [-120, 49],
+          [-95.15, 49.0001],
+        ],
+      },
+      {
+        type: 0,
+        points: [
+          [10.12345, -5.5],
+          [10.2, -5.4],
+          [10.3, -5.6],
+        ],
+      },
+    ]);
+    const dec = decodeEarthLines(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+    expect(Array.from(dec.types)).toEqual([1, 0]);
+    expect(dec.counts[0]).toBe(26);
+    expect(dec.lonLat[0]).toBeCloseTo(-120, 4);
+    expect(dec.lonLat[25 * 2]).toBeCloseTo(-95.15, 4);
+    expect(dec.lonLat[25 * 2 + 1]).toBeCloseTo(49.0001, 4);
+    const last = (dec.lonLat.length / 2 - 1) * 2;
+    expect(dec.lonLat[last]).toBeCloseTo(10.3, 4);
+    expect(dec.lonLat[last + 1]).toBeCloseTo(-5.6, 4);
+  });
+});

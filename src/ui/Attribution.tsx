@@ -6,10 +6,25 @@ import { useStore } from '../state/store';
  */
 export function Attribution() {
   const a = useStore((s) => s.attribution);
-  if (!a) return null;
+  const osm = useStore((s) => s.osmVisible);
+  if (!a && !osm) return null;
   return (
     <div className="attribution" role="contentinfo">
-      {a.logo && (
+      {osm && (
+        <span className="attribution-osm">
+          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+            © OpenStreetMap contributors
+          </a>{' '}
+          ·{' '}
+          <a href="https://openfreemap.org" target="_blank" rel="noreferrer">
+            OpenFreeMap
+          </a>{' '}
+          <a href="https://www.openmaptiles.org/" target="_blank" rel="noreferrer">
+            © OpenMapTiles
+          </a>
+        </span>
+      )}
+      {a?.logo && (
         <img
           className="attribution-logo"
           src={`${import.meta.env.BASE_URL}attribution/google-logo.svg`}
@@ -23,7 +38,7 @@ export function Attribution() {
           }}
         />
       )}
-      {a.text && <span className="attribution-text">{a.text}</span>}
+      {a?.text && <span className="attribution-text">{a.text}</span>}
     </div>
   );
 }

@@ -11,7 +11,12 @@ export type LabelKind =
   | 'cluster'
   | 'place'
   | 'smallbody'
-  | 'marker';
+  | 'marker'
+  | 'country'
+  | 'state'
+  | 'city'
+  | 'locality'
+  | 'street';
 
 /** Something that may get an on-screen label this frame. */
 export interface LabelCandidate {
@@ -29,6 +34,13 @@ export interface LabelCandidate {
   offsetPx?: number;
   /** Distance from the camera in metres (Infinity for stars, galaxies…), for occlusion. */
   distance?: number;
+  /**
+   * A second point (camera-relative, ecliptic) along a street: the label is
+   * centred on its anchor and rotated to follow the street on screen.
+   */
+  along?: Vector3;
+  /** Sits on Earth's surface (does its own horizon test; skip Earth as an occluder). */
+  surface?: boolean;
 }
 
 interface LabelEl {
@@ -41,9 +53,10 @@ interface LabelEl {
   lastKind: string;
 }
 
-const MAX_LABELS = 48;
+const MAX_LABELS = 64;
 const _q = new Quaternion();
 const _v = new Vector3();
+const _a = new Vector3();
 
 /**
  * Engine-driven DOM label layer (kept out of React so per-frame updates are
@@ -136,9 +149,27 @@ export class LabelOverlay {
         const x = ((v.x / (-v.z * t * aspect) + 1) / 2) * width;
         const y = ((1 - v.y / (-v.z * t)) / 2) * height;
         if (x < -50 || x > width + 50 || y < -20 || y > height + 20) continue;
-        const off = (c.offsetPx ?? 0) * 0.7 + 7;
-        const w = c.text.length * 7 + 14;
-        const box = { x0: x + off - 2, y0: y - 9, x1: x + off + w, y1: y + 9 };
+        let angle = 0;
+        if (c.along) {
+          const va = _a.copy(c.along).applyQuaternion(inv);
+          if (va.z < 0) {
+            const xa = ((va.x / (-va.z * t * aspect) + 1) / 2) * width;
+            const ya = ((1 - va.y / (-va.z * t)) / 2) * height;
+            angle = Math.atan2(ya - y, xa - x);
+            // Keep text upright.
+            if (angle > Math.PI / 2) angle -= Math.PI;
+            else if (angle < -Math.PI / 2) angle += Math.PI;
+          }
+        }
+        const centred = c.along !== undefined;
+        const off = centred ? 0 : (c.offsetPx ?? 0) * 0.7 + 7;
+        const w = c.text.length * (c.kind === 'country' ? 8.5 : 7) + (centred ? 4 : 14);
+        let box: { x0: number; y0: number; x1: number; y1: number };
+        if (centred) {
+          const hw = (Math.abs(Math.cos(angle)) * w + Math.abs(Math.sin(angle)) * 14) / 2;
+          const hh = (Math.abs(Math.sin(angle)) * w + Math.abs(Math.cos(angle)) * 14) / 2;
+          box = { x0: x - hw, y0: y - hh, x1: x + hw, y1: y + hh };
+        } else box = { x0: x + off - 2, y0: y - 9, x1: x + off + w, y1: y + 9 };
         const selected = c.id === this.selectedId;
         if (!selected && placed.some((p) => box.x0 < p.x1 && box.x1 > p.x0 && box.y0 < p.y1 && box.y1 > p.y0))
           continue;
@@ -155,7 +186,9 @@ export class LabelOverlay {
           entry.text.textContent = c.text;
           entry.lastText = c.text;
         }
-        const tr = `translate3d(${(x + off).toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+        const tr = centred
+          ? `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) rotate(${((angle * 180) / Math.PI).toFixed(1)}deg) translate(-50%, 0)`
+          : `translate3d(${(x + off).toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
         if (entry.lastTransform !== tr) {
           entry.el.style.transform = tr;
           entry.lastTransform = tr;
