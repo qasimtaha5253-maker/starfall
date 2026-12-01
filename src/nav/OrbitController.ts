@@ -1,10 +1,24 @@
-import { Matrix3, Matrix4, Quaternion, Vector3 } from 'three';
+import { Matrix3, Quaternion, Vector3 } from 'three';
 import type { BodyState } from '../engine/Universe';
 import { smoothstep } from '../engine/lod';
 import { METERS_PER_GLY } from '../engine/units';
 import type { DragButton, GestureHandler } from './InputManager';
 import type { PinchUpdate } from './pinchGesture';
 import type { DeepFocus, NavWorld } from './NavWorld';
+import {
+  cameraLocal,
+  closestToCentre,
+  fromGeo,
+  hitSurface,
+  localFrame,
+  raisedHeight,
+  stateFromCamera,
+  toGeo,
+  wrapAngle,
+  writePose,
+  type Geo,
+  type GlobeState,
+} from './GlobeCamera';
 
 /** Minimum eye height above any surface (m). */
 export const MIN_ALTITUDE = 1.7;
@@ -13,6 +27,8 @@ export const MIN_ALTITUDE = 1.7;
  * (46.5 Gly radius) as a ball, even on a portrait phone.
  */
 export const MAX_DISTANCE = 300 * METERS_PER_GLY;
+/** Within this many radii of the focused body's surface, the globe camera is in charge. */
+export const GLOBE_RANGE_RADII = 40;
 const INERTIA_HALF_LIFE = 0.22; // s
 
 /** Minimum altitude above a body: eye height on rocky bodies, above cloud tops / photosphere otherwise. */
@@ -30,123 +46,122 @@ const MAX_ZOOM_STEP = 0.25;
 const WHEEL_GESTURE_GAP_MS = 260;
 /** Two-finger vertical drag: tilt per pixel of finger travel (rad). */
 const TILT_PER_PX = 0.0045;
-/** Highest the view may look above the horizon (rad, ≈ 11°). */
-const MAX_VIEW_ELEVATION = 0.03;
 /** How quickly the view follows a two-finger tilt (1/s): smooth, never steppy. */
 const TILT_RESPONSE = 22;
+/** Right-button / keyboard turn and tilt rates. */
+const TURN_PER_PX = 0.005;
+const TILT_PER_PX_MOUSE = 0.004;
 
 /**
  * Largest tilt (angle between the view and straight down, measured at the
- * ground point being looked at) for an altitude: near-horizontal at street
- * level, progressively more top-down higher up (as in Google Earth).
+ * target) for an altitude: near-horizontal at street level, progressively
+ * more top-down higher up (as in Google Earth).
  */
 export function maxTiltFor(altitude: number): number {
   const t = smoothstep(Math.log10(3_000), Math.log10(3_000_000), Math.log10(Math.max(altitude, 1)));
   return ((88 - t * (88 - 35)) * Math.PI) / 180;
 }
 
-/**
- * Where a zoom gesture is heading, fixed when the gesture starts (no
- * re-raycasting while tiles stream in). Surface pivots are stored in the
- * body's own frame so they turn with it.
- */
-interface ZoomPivot {
+/** Free-mode zoom target (deep space / far from bodies). */
+interface FreePivot {
   kind: 'surface' | 'free' | 'target';
   body: BodyState | null;
-  /** Deep-sky object to approach (target pivots). */
   deep?: DeepFocus;
-  /** Body-fixed offset from the body centre (surface pivots). */
+  /** Body-fixed point (surface pivots). */
   local: Vector3;
-  /** Anchor-frame direction (free pivots: zooming into empty space). */
+  /** Anchor-frame direction (free pivots). */
   dir: Vector3;
-  /** Pivot is off the pointer ray (return-to-origin / snapped body): turn toward it gently. */
   steer: boolean;
 }
 
-type DragMode = 'grab' | 'orbit' | 'tilt' | null;
+type DragMode = 'globe' | 'orbit' | 'look' | 'turn' | null;
 
 const _v = new Vector3();
 const _v2 = new Vector3();
 const _v3 = new Vector3();
 const _axis = new Vector3();
-const _tmp = new Vector3();
-const _aim = new Vector3();
-const _pivotPos = new Vector3();
-const _pivotDir = new Vector3();
-const _upAim = new Vector3();
-const _rightAim = new Vector3();
-const _pa = new Vector3();
-const _pb = new Vector3();
-
-/** Signed angle turning `a` toward `b` about `axis` (both projected onto the plane normal to it). */
-function signedAngleAbout(a: Vector3, b: Vector3, axis: Vector3): number {
-  const pa = _pa.copy(a).addScaledVector(axis, -a.dot(axis));
-  const pb = _pb.copy(b).addScaledVector(axis, -b.dot(axis));
-  if (pa.lengthSq() < 1e-18 || pb.lengthSq() < 1e-18) return 0;
-  return Math.atan2(pa.clone().cross(pb).dot(axis), pa.dot(pb));
-}
-const _m4 = new Matrix4();
 const _q = new Quaternion();
 const _m = new Matrix3();
-const _mt = new Matrix3();
-const Z = new Vector3(0, 0, 1);
+const _up = new Vector3();
+const _east = new Vector3();
+const _north = new Vector3();
 
 /**
- * Default navigation: zoom to cursor with distance-scaled speed, grab-and-spin
- * bodies, orbit in empty space, tilt/turn with the secondary button or two
- * fingers. Every motion eases and has inertia.
+ * Navigation. Near a body (within {@link GLOBE_RANGE_RADII} radii, the body on
+ * screen) the camera is a Google-Earth-style rig — target on the surface,
+ * distance, heading, tilt — and every gesture changes exactly one of them:
+ *
+ * - zoom (wheel / pinch): distance only; the target slides toward the point
+ *   under the pointer so that point stays put. Heading and tilt never change.
+ * - one-finger / left drag: moves the target over the surface (the globe
+ *   turns), wherever the drag starts — on the ground it holds the grabbed
+ *   point under the finger, on space beside the globe it turns the globe the
+ *   same way by the same amount per pixel.
+ * - twist / right-drag horizontal: heading only. Two-finger vertical drag /
+ *   right-drag vertical: tilt only (clamped).
+ *
+ * The pose is rebuilt from that state every frame, so the horizon is level
+ * by construction. Far out (deep space, no body on screen) the camera is
+ * free: zoom glides along the pointer, drags orbit the selected deep-sky
+ * object or look around.
  */
 export class OrbitController implements GestureHandler {
   enabled = true;
   private pendingZoom = 0;
   private zoomAt = { x: 0, y: 0 };
   private dragMode: DragMode = null;
-  private grab: { body: BodyState; radius: number; lon: number; lat: number; distance: number } | null = null;
-  private inertia = { mode: null as DragMode, a: 0, b: 0, body: null as BodyState | null };
+  private inertia = { mode: null as DragMode, a: 0, b: 0 };
   private lastDragTime = 0;
-  private pinchPivot: { x: number; y: number } | null = null;
-  /** Zoom pivot of the current gesture. */
-  private pivot: ZoomPivot | null = null;
+  /** Globe camera state (null in free mode). */
+  private globe: GlobeState | null = null;
+  /** Pose last written from the globe state (to notice anyone else moving the camera). */
+  private written: { pos: Vector3; q: Quaternion; anchor: string; rotating: boolean } | null = null;
+  /** Zoom pivot of the current gesture: a body-fixed surface point (globe) or a free pivot. */
+  private globePivot: { body: BodyState; geo: Geo; raised: number } | null | undefined = undefined;
+  private freePivot: FreePivot | null = null;
+  /** Globe drag: the grabbed surface point (null: dragging on space). */
+  private grabGeo: Geo | null = null;
+  private grabRaised = 0;
+  private grabRef = 0;
   private lastWheel = 0;
   private wheelStart = { x: 0, y: 0 };
   private pinching = false;
-  /** Action the current two-finger gesture was locked to. */
   private pinchMode: PinchUpdate['mode'] = null;
   /** Two-finger tilt still to apply (rad), eased per frame. */
   private pendingTilt = 0;
-  /** Camera pose when the current one-finger drag began (undone if it becomes a pinch). */
-  private dragUndo: { pos: Vector3; q: Quaternion; anchor: string } | null = null;
-  /** Smoothed pinch zoom rate (ln units / s) for release inertia. */
+  /** Pose and state when the current one-finger drag began (restored if it becomes a pinch). */
+  private dragUndo: { pos: Vector3; q: Quaternion; anchor: string; globe: GlobeState | null } | null = null;
   private pinchRate = 0;
   private lastPinchTime = 0;
-  /** Tilt/turn pivot fixed for the current gesture. */
-  private tiltPivot: { point: Vector3; body: BodyState } | null = null;
-  /**
-   * Body a zoom-out started from. The zoom stays centred on it at every scale
-   * (Powers-of-Ten style) and a zoom back in converges on it again.
-   */
-  private zoomFocus: BodyState | null = null;
-  /** Surface point (body-fixed) under the camera when the zoom-out began. */
-  private zoomOrigin: Vector3 | null = null;
+  /** The body last flown around (zooming back in from far away prefers it). */
+  private homeBody: BodyState | null = null;
+  /** How often the globe state was re-derived from the camera (diagnostics). */
+  globeSyncs = 0;
   /** Reduced motion: less inertia. */
   reducedMotion = false;
-  /** Tap callback (selection / fly-to are handled by the engine). */
   tapHandler: ((x: number, y: number) => void) | null = null;
   doubleTapHandler: ((x: number, y: number) => void) | null = null;
   longPressHandler: ((x: number, y: number) => void) | null = null;
 
   constructor(private readonly world: NavWorld) {}
 
+  /** The globe camera state, if the globe rig is in charge (read-only use). */
+  get globeState(): Readonly<GlobeState> | null {
+    return this.globe;
+  }
+
   /** Stops all queued motion (used when another controller takes over). */
   stop(): void {
-    this.zoomFocus = null;
     this.pendingZoom = 0;
-    this.pivot = null;
-    this.tiltPivot = null;
+    this.pendingTilt = 0;
+    this.globePivot = undefined;
+    this.freePivot = null;
     this.pinching = false;
     this.inertia.mode = null;
     this.dragMode = null;
-    this.grab = null;
+    this.grabGeo = null;
+    this.globe = null;
+    this.written = null;
   }
 
   // ------------------------------------------------------------------ input
@@ -159,14 +174,13 @@ export class OrbitController implements GestureHandler {
       now - this.lastWheel > WHEEL_GESTURE_GAP_MS ||
       Math.hypot(x - this.wheelStart.x, y - this.wheelStart.y) > 24
     ) {
-      this.pivot = null;
+      this.resetPivot();
       this.wheelStart = { x, y };
     }
     this.lastWheel = now;
-    // Changing direction cancels the queued remainder (feels more direct).
     if (Math.sign(amount) !== Math.sign(this.pendingZoom)) {
       this.pendingZoom = 0;
-      this.pivot = null;
+      this.resetPivot();
     }
     this.pendingZoom = Math.max(-4, Math.min(4, this.pendingZoom + amount));
     this.zoomAt = { x, y };
@@ -175,58 +189,31 @@ export class OrbitController implements GestureHandler {
   onDragStart(button: DragButton, x: number, y: number): void {
     if (!this.enabled) return;
     this.inertia.mode = null;
-    this.zoomFocus = null;
-    // A new one-finger drag never zooms: drop any zoom still easing out of a pinch.
+    // A new drag never zooms or tilts: drop anything still easing out of a pinch.
     this.pendingZoom = 0;
     this.pendingTilt = 0;
     const cam = this.world.camera;
-    this.dragUndo = { pos: cam.position.clone(), q: cam.quaternion.clone(), anchor: cam.anchor.body };
+    const g = this.ensureGlobe();
+    this.dragUndo = {
+      pos: cam.position.clone(),
+      q: cam.quaternion.clone(),
+      anchor: cam.anchor.body,
+      globe: g ? { ...g, target: g.target.clone() } : null,
+    };
     this.lastDragTime = performance.now();
     if (button === 'secondary') {
-      this.dragMode = 'tilt';
-      this.lockTiltPivot();
+      this.dragMode = g ? 'turn' : 'look';
       return;
     }
-    this.startGrab(x, y);
-  }
-
-  /**
-   * Starts dragging the ground under (x, y). Near a body a drag on the sky
-   * grabs the horizon instead (so it still pans, level); far out in space it
-   * orbits.
-   */
-  private startGrab(x: number, y: number): void {
-    const world = this.world;
-    const hit = world.pickScreen(x, y);
-    if (hit) {
-      const ll = this.bodyLonLat(hit.body, hit.point);
-      this.grab = { body: hit.body, radius: ll.r, lon: ll.lon, lat: ll.lat, distance: hit.distance };
-      this.dragMode = 'grab';
+    if (g) {
+      this.dragMode = 'globe';
+      const p = this.surfaceUnder(g, x, y);
+      this.grabGeo = p ? toGeo(g.body, p) : null;
+      this.grabRaised = p ? raisedHeight(g.body, p) : 0;
+      this.grabRef = p ? p.distanceTo(cameraLocal(g.body, cam, this.world.universe).pos) : 0;
       return;
     }
-    const nearest = world.nearestBody();
-    if (world.deepFocus() === null && nearest.altitude < nearest.body.radius * 3) {
-      const cam = world.camera;
-      const dir = world.rayFromScreen(x, y);
-      const oc = _v.copy(cam.position).sub(nearest.centre);
-      const point = cam.position
-        .clone()
-        .addScaledVector(dir, Math.max(-oc.dot(dir), 0))
-        .sub(nearest.centre)
-        .setLength(nearest.body.radius)
-        .add(nearest.centre);
-      const ll = this.bodyLonLat(nearest.body, point);
-      this.grab = {
-        body: nearest.body,
-        radius: ll.r,
-        lon: ll.lon,
-        lat: ll.lat,
-        distance: point.distanceTo(cam.position),
-      };
-      this.dragMode = 'grab';
-      return;
-    }
-    this.dragMode = 'orbit';
+    this.dragMode = this.world.deepFocus() ? 'orbit' : 'look';
   }
 
   onDrag(button: DragButton, x: number, y: number, dx: number, dy: number): void {
@@ -234,40 +221,33 @@ export class OrbitController implements GestureHandler {
     const now = performance.now();
     const dt = Math.max((now - this.lastDragTime) / 1000, 1 / 240);
     this.lastDragTime = now;
-    if (this.dragMode === 'grab' && this.grab) {
-      const d = this.applyGrab(x, y, Math.hypot(dx, dy));
-      if (d) this.setInertia('grab', d.dLon / dt, d.dLat / dt, this.grab.body);
+    if (this.dragMode === 'globe') {
+      const g = this.ensureGlobe();
+      if (!g) return;
+      const before = toGeo(g.body, g.target);
+      this.globeDrag(g, x, y, dx, dy);
+      const after = toGeo(g.body, g.target);
+      this.setInertia('globe', (after.lat - before.lat) / dt, wrapAngle(after.lon - before.lon) / dt);
+    } else if (this.dragMode === 'turn' || (button === 'secondary' && this.globe)) {
+      const g = this.ensureGlobe();
+      if (!g) return;
+      this.turn(-dx * TURN_PER_PX);
+      this.tiltBy(-dy * TILT_PER_PX_MOUSE);
     } else if (this.dragMode === 'orbit') {
       const k = this.radiansPerPixel();
       this.orbit(-dx * k, -dy * k);
-      this.setInertia('orbit', (-dx * k) / dt, (-dy * k) / dt, null);
-    } else if (this.dragMode === 'tilt' || button === 'secondary') {
-      this.tilt(-dx * 0.005, -dy * 0.004);
-      this.setInertia('tilt', (-dx * 0.005) / dt, (-dy * 0.004) / dt, null);
+      this.setInertia('orbit', (-dx * k) / dt, (-dy * k) / dt);
+    } else if (this.dragMode === 'look') {
+      const k = this.radiansPerPixel() * 0.8;
+      this.look(dx * k, dy * k);
+      this.setInertia('look', (dx * k) / dt, (dy * k) / dt);
     }
   }
 
   onDragEnd(): void {
-    // If the pointer rested before release, drop inertia.
     if (performance.now() - this.lastDragTime > 80) this.inertia.mode = null;
     this.dragMode = null;
-    this.grab = null;
-    if (this.inertia.mode !== 'tilt') this.tiltPivot = null;
-  }
-
-  onPinchStart(cx: number, cy: number): void {
-    this.inertia.mode = null;
-    this.pendingZoom = 0;
-    this.pinchPivot = { x: cx, y: cy };
-    this.zoomAt = { x: cx, y: cy };
-    // Pivots are locked where the fingers first touched.
-    this.pivot = null;
-    this.lockTiltPivot();
-    this.pinching = true;
-    this.pinchMode = null;
-    this.pendingTilt = 0;
-    this.pinchRate = 0;
-    this.lastPinchTime = performance.now();
+    this.grabGeo = null;
   }
 
   /** The first finger's drag was the start of a two-finger gesture: put the camera back. */
@@ -277,18 +257,30 @@ export class OrbitController implements GestureHandler {
     if (u && u.anchor === cam.anchor.body) {
       cam.position.copy(u.pos);
       cam.quaternion.copy(u.q);
+      if (u.globe && this.globe) {
+        this.globe = u.globe;
+        this.apply();
+      }
     }
     this.dragUndo = null;
     this.inertia.mode = null;
     this.dragMode = null;
-    this.grab = null;
+    this.grabGeo = null;
   }
 
-  /**
-   * Two fingers: the recogniser locks each gesture to one action — pinch
-   * zooms toward the point first touched, twist turns the heading, dragging
-   * both fingers up or down tilts. Two fingers never pan.
-   */
+  onPinchStart(cx: number, cy: number): void {
+    this.inertia.mode = null;
+    this.pendingZoom = 0;
+    this.zoomAt = { x: cx, y: cy };
+    this.resetPivot(); // the zoom pivot is locked where the fingers first touched
+    this.pinching = true;
+    this.pinchMode = null;
+    this.pendingTilt = 0;
+    this.pinchRate = 0;
+    this.lastPinchTime = performance.now();
+  }
+
+  /** Pinch: distance only; twist: heading only; two-finger drag: tilt only. */
   onPinch(u: PinchUpdate): void {
     if (!this.enabled || !u.mode) return;
     const now = performance.now();
@@ -300,30 +292,25 @@ export class OrbitController implements GestureHandler {
         const z = Math.log(u.scale) * 1.6;
         if (Math.sign(z) !== Math.sign(this.pendingZoom) && this.pendingZoom !== 0) {
           this.pendingZoom = 0;
-          this.pivot = null; // reversing direction re-picks the point under the fingers
+          this.resetPivot();
         }
         this.pendingZoom = Math.max(-4, Math.min(4, this.pendingZoom + z));
         this.pinchRate = this.pinchRate * 0.6 + (z / dt) * 0.4;
       }
     } else if (u.mode === 'rotate') {
-      if (u.rotation !== 0) this.tilt(u.rotation, 0);
+      if (u.rotation !== 0 && this.ensureGlobe()) this.turn(u.rotation);
     } else if (u.mode === 'tilt') {
-      // Eased in update(): follows the fingers smoothly whatever the touch event rate.
-      this.pendingTilt += -u.tiltPx * TILT_PER_PX;
+      this.pendingTilt += -u.tiltPx * TILT_PER_PX; // eased in update()
     }
   }
 
   onPinchEnd(): void {
-    this.pinchPivot = null;
     this.pinching = false;
     const recent = performance.now() - this.lastPinchTime < 80;
-    // Release inertia: carry on briefly at the last pinch speed.
     if (this.pinchMode === 'zoom' && recent) {
       this.pendingZoom = Math.max(-1, Math.min(1, this.pendingZoom + this.pinchRate * 0.12));
     }
     this.pinchMode = null;
-    // The tilt pivot stays until the eased tilt has caught up (see update()).
-    if (Math.abs(this.pendingTilt) < 1e-5) this.tiltPivot = null;
   }
 
   onTap(x: number, y: number): void {
@@ -343,20 +330,26 @@ export class OrbitController implements GestureHandler {
 
   update(dt: number, keys: ReadonlySet<string>): void {
     if (!this.enabled) return;
-    // Level first: the zoom below then re-aims its pivot under the pointer exactly.
-    this.levelHorizon();
-    // Keyboard orbit/zoom
+    // Keyboard: arrows turn / tilt near a body, orbit far out; +/- zoom.
     const kr = 1.2 * dt;
-    if (keys.has('ArrowLeft')) this.orbit(kr, 0);
-    if (keys.has('ArrowRight')) this.orbit(-kr, 0);
-    if (keys.has('ArrowUp')) this.orbit(0, kr);
-    if (keys.has('ArrowDown')) this.orbit(0, -kr);
+    const g0 = keys.size ? this.ensureGlobe() : this.globe;
+    if (g0) {
+      if (keys.has('ArrowLeft')) this.turn(-kr);
+      if (keys.has('ArrowRight')) this.turn(kr);
+      if (keys.has('ArrowUp')) this.tiltBy(kr * 0.6);
+      if (keys.has('ArrowDown')) this.tiltBy(-kr * 0.6);
+    } else {
+      if (keys.has('ArrowLeft')) this.orbit(kr, 0);
+      if (keys.has('ArrowRight')) this.orbit(-kr, 0);
+      if (keys.has('ArrowUp')) this.orbit(0, kr);
+      if (keys.has('ArrowDown')) this.orbit(0, -kr);
+    }
     if (keys.has('Equal') || keys.has('NumpadAdd'))
       this.onZoom(2.5 * dt, this.world.width / 2, this.world.height / 2);
     if (keys.has('Minus') || keys.has('NumpadSubtract'))
       this.onZoom(-2.5 * dt, this.world.width / 2, this.world.height / 2);
 
-    // Queued zoom: eased (damped), clamped per frame so it can never overshoot.
+    // Queued zoom: eased, clamped per frame so it can never overshoot.
     if (Math.abs(this.pendingZoom) > 1e-5) {
       const response = this.pinching ? PINCH_RESPONSE : ZOOM_RESPONSE;
       let take = this.pendingZoom * (1 - Math.exp(-response * dt));
@@ -365,19 +358,15 @@ export class OrbitController implements GestureHandler {
       this.applyZoom(take, this.zoomAt.x, this.zoomAt.y);
     } else {
       this.pendingZoom = 0;
-      // Gesture over: the next zoom picks a fresh pivot.
-      if (!this.pinching && performance.now() - this.lastWheel > WHEEL_GESTURE_GAP_MS) this.pivot = null;
+      if (!this.pinching && performance.now() - this.lastWheel > WHEEL_GESTURE_GAP_MS) this.resetPivot();
     }
 
     // Two-finger tilt, eased toward the fingers.
     if (Math.abs(this.pendingTilt) > 1e-6) {
       const take = this.pendingTilt * (1 - Math.exp(-TILT_RESPONSE * dt));
       this.pendingTilt -= take;
-      this.tilt(0, take);
-      if (Math.abs(this.pendingTilt) <= 1e-6) {
-        this.pendingTilt = 0;
-        if (!this.pinching) this.tiltPivot = null;
-      }
+      if (this.ensureGlobe()) this.tiltBy(take);
+      if (Math.abs(this.pendingTilt) <= 1e-6) this.pendingTilt = 0;
     }
 
     // Inertia
@@ -387,63 +376,316 @@ export class OrbitController implements GestureHandler {
       this.inertia.a *= decay;
       this.inertia.b *= decay;
       const { a, b } = this.inertia;
-      if (this.inertia.mode === 'grab' && this.inertia.body)
-        this.rotateAboutBody(this.inertia.body, a * dt, b * dt);
-      else if (this.inertia.mode === 'orbit') this.orbit(a * dt, b * dt);
-      else if (this.inertia.mode === 'tilt') this.tilt(a * dt, b * dt);
-      if (Math.abs(a) + Math.abs(b) < 1e-4) {
-        this.inertia.mode = null;
-        if (!this.dragMode && !this.pinching) this.tiltPivot = null;
-      }
+      if (this.inertia.mode === 'globe') {
+        const g = this.ensureGlobe();
+        if (g) this.moveTarget(g, a * dt, b * dt);
+        else this.inertia.mode = null;
+      } else if (this.inertia.mode === 'orbit') this.orbit(a * dt, b * dt);
+      else if (this.inertia.mode === 'look') this.look(a * dt, b * dt);
+      if (Math.abs(a) + Math.abs(b) < 1e-7) this.inertia.mode = null;
     }
-    this.enforceMinAltitude(dt);
-  }
 
-  /**
-   * Keeps the horizon level (no roll) near a body: the camera's right axis is
-   * kept horizontal while its view direction is left untouched. Looking
-   * (almost) straight down or up there is no horizon to level.
-   */
-  levelHorizon(): void {
-    const world = this.world;
-    const nearest = world.nearestBody();
-    if (nearest.altitude > nearest.body.radius * 4 || world.deepFocus()) return;
-    const cam = world.camera;
-    const up = world.upAt(nearest.body, cam.position, _v);
-    const fwd = cam.forward(_v2);
-    if (Math.abs(fwd.dot(up)) > 0.985) return;
-    const right = _axis.crossVectors(fwd, up).normalize();
-    const camUp = _v3.crossVectors(right, fwd).normalize();
-    if (cam.up(_tmp).dot(camUp) > 1 - 1e-12) return; // already level
-    _m4.makeBasis(right, camUp, fwd.negate());
-    cam.quaternion.setFromRotationMatrix(_m4).normalize();
+    // The globe rig (re-derived if anything else moved the camera) follows its
+    // body's rotation and keeps clear of terrain.
+    if (this.ensureGlobe()) this.apply(dt);
+    else this.enforceMinAltitude(dt);
   }
 
   get isMoving(): boolean {
     return Math.abs(this.pendingZoom) > 1e-4 || this.inertia.mode !== null || this.dragMode !== null;
   }
 
-  // ------------------------------------------------------------- operations
+  // ------------------------------------------------------------- globe rig
+
+  /**
+   * The globe state for the camera as it is now — reused while nobody else
+   * has moved the camera, else derived afresh (the target is the point on the
+   * view's centre line: the ground, or its closest approach to the body).
+   * Null far out, near a dominant deep-sky object, or with the body off screen.
+   */
+  private ensureGlobe(): GlobeState | null {
+    const world = this.world;
+    if (world.deepFocus()) return this.dropGlobe();
+    const focus = world.focusBody();
+    const body = focus.body;
+    if (focus.altitude > body.radius * GLOBE_RANGE_RADII) return this.dropGlobe();
+    if (this.globe && this.globe.body === body && this.poseUnchanged()) return this.globe;
+    const cam = world.camera;
+    const loc = cameraLocal(body, cam, world.universe);
+    const hit = world.pick(cam.position, cam.forward(new Vector3()));
+    let target: Vector3 | null =
+      hit && hit.body === body
+        ? this.toLocal(body, hit.point)
+        : (hitSurface(body, loc.pos, loc.forward, 0) ?? closestToCentre(loc.pos, loc.forward));
+    if (!target && focus.altitude < body.radius) {
+      // Looking above the horizon near the ground: look down to the steepest allowed tilt.
+      const { up } = localFrame(body, loc.pos, _up, _east, _north);
+      const horiz = loc.forward.clone().addScaledVector(up, -loc.forward.dot(up));
+      if (horiz.lengthSq() < 1e-12) horiz.copy(loc.up);
+      horiz.normalize();
+      const e = Math.PI / 2 - maxTiltFor(focus.altitude);
+      const dir = horiz.multiplyScalar(Math.cos(e)).addScaledVector(up, -Math.sin(e));
+      target = hitSurface(body, loc.pos, dir, Math.min(0, this.terrainLocalHeight(body)));
+    }
+    if (!target) return this.dropGlobe();
+    this.globe = stateFromCamera(body, target, loc.pos, loc.up);
+    this.globeSyncs++;
+    this.apply();
+    return this.globe;
+  }
+
+  private dropGlobe(): null {
+    if (this.globe) this.homeBody = this.globe.body;
+    this.globe = null;
+    this.written = null;
+    return null;
+  }
+
+  private poseUnchanged(): boolean {
+    const w = this.written;
+    const cam = this.world.camera;
+    if (!w || w.anchor !== cam.anchor.body || w.rotating !== cam.anchor.rotating) return false;
+    const scale = Math.max(1, w.pos.length() * 1e-12);
+    return cam.position.distanceTo(w.pos) < scale && Math.abs(cam.quaternion.dot(w.q)) > 1 - 1e-12;
+  }
+
+  /** Writes the globe pose; keeps the camera above the ground (by distance, never by turning). */
+  private apply(dt = 0): void {
+    const g = this.globe;
+    if (!g) return;
+    const world = this.world;
+    const cam = world.camera;
+    writePose(g, cam, world.universe);
+    const minA = this.minAltitudeHere(g.body);
+    const alt = world.altitudeAbove(g.body);
+    if (alt < minA) {
+      const need = minA - alt;
+      const lift = alt < minAltitudeFor(g.body) || dt === 0 ? need : need * (1 - Math.exp(-10 * dt));
+      g.distance += lift / Math.max(Math.cos(g.tilt), 0.15);
+      writePose(g, cam, world.universe);
+    }
+    this.written = {
+      pos: cam.position.clone(),
+      q: cam.quaternion.clone(),
+      anchor: cam.anchor.body,
+      rotating: cam.anchor.rotating,
+    };
+  }
+
+  private minAltitudeHere(body: BodyState): number {
+    const world = this.world;
+    if (body.id === 'earth' && world.terrainHeight !== null) return world.terrainHeight + MIN_ALTITUDE;
+    return minAltitudeFor(body);
+  }
+
+  private terrainLocalHeight(body: BodyState): number {
+    return body.id === 'earth' && this.world.terrainHeight !== null ? this.world.terrainHeight : 0;
+  }
+
+  private toLocal(body: BodyState, anchorPoint: Vector3): Vector3 {
+    const cam = this.world.camera;
+    const c = cam.bodyInAnchor(this.world.universe, body, _v3);
+    const toLocal = cam.bodyRotationInAnchor(this.world.universe, body, _m).transpose();
+    return anchorPoint.clone().sub(c).applyMatrix3(toLocal);
+  }
+
+  /** Body-fixed ray through a screen point (camera as currently posed). */
+  private localRay(body: BodyState, x: number, y: number): { origin: Vector3; dir: Vector3 } {
+    const world = this.world;
+    const cam = world.camera;
+    const loc = cameraLocal(body, cam, world.universe);
+    const toLocal = cam.bodyRotationInAnchor(world.universe, body, _m).transpose();
+    return { origin: loc.pos, dir: world.rayFromScreen(x, y).applyMatrix3(toLocal) };
+  }
+
+  /** The body's ground under a screen point (3D tiles if loaded, else the globe), body-fixed. */
+  private surfaceUnder(g: GlobeState, x: number, y: number): Vector3 | null {
+    const world = this.world;
+    const hit = world.pickScreen(x, y);
+    if (hit && hit.body === g.body) return this.toLocal(g.body, hit.point);
+    return null;
+  }
+
+  /** Where a screen ray meets the body's surface raised to `h`. */
+  private groundAt(g: GlobeState, x: number, y: number, h: number): Vector3 | null {
+    const r = this.localRay(g.body, x, y);
+    return hitSurface(g.body, r.origin, r.dir, h);
+  }
+
+  /** Moves the target by (dLat, dLon) radians, holding its height, distance, heading and tilt. */
+  private moveTarget(g: GlobeState, dLat: number, dLon: number): void {
+    const geo = toGeo(g.body, g.target);
+    geo.lat = Math.max(-1.56, Math.min(1.56, geo.lat + dLat));
+    geo.lon = wrapAngle(geo.lon + dLon);
+    fromGeo(g.body, geo, g.target);
+    this.apply();
+  }
+
+  /** Is the target a point on (or near) the ground, rather than in space beside the body? */
+  private targetOnGround(g: GlobeState): boolean {
+    return toGeo(g.body, g.target).h < g.body.radius * 0.02;
+  }
+
+  /**
+   * Zoom = distance only. The target slides toward the point under the
+   * pointer so that point stays put; heading and tilt are untouched.
+   * Returns false when the free camera should take over (leaving the globe's
+   * range, or the view's centre is in space beside the body).
+   */
+  private globeZoom(g: GlobeState, z: number, x: number, y: number): boolean {
+    if (!this.targetOnGround(g)) return false;
+    const world = this.world;
+    if (this.globePivot === undefined) {
+      const p = this.surfaceUnder(g, x, y);
+      this.globePivot = p ? { body: g.body, geo: toGeo(g.body, p), raised: raisedHeight(g.body, p) } : null;
+    }
+    const tGeo = toGeo(g.body, g.target);
+    const minD = Math.max(this.minAltitudeHere(g.body) - tGeo.h, MIN_ALTITUDE) * 1.2;
+    let d1 = g.distance * Math.exp(-z);
+    if (z > 0) d1 = Math.max(d1, Math.min(minD, g.distance));
+    if (z < 0 && world.altitudeAbove(g.body) * Math.exp(-z) > g.body.radius * GLOBE_RANGE_RADII) {
+      this.dropGlobe();
+      return false;
+    }
+    const k = d1 / g.distance;
+    const P = this.globePivot;
+    if (P && P.body === g.body) {
+      tGeo.lat += (P.geo.lat - tGeo.lat) * (1 - k);
+      tGeo.lon = wrapAngle(tGeo.lon + wrapAngle(P.geo.lon - tGeo.lon) * (1 - k));
+      tGeo.h += (P.geo.h - tGeo.h) * (1 - k);
+      fromGeo(g.body, tGeo, g.target);
+    }
+    g.distance = d1;
+    this.apply();
+    if (P && P.body === g.body) {
+      // On a curved body: nudge the target until the pivot is exactly under the pointer again.
+      for (let i = 0; i < 10; i++) {
+        const Q = this.groundAt(g, x, y, P.raised);
+        if (!Q) break;
+        const q = toGeo(g.body, Q);
+        const dLat = P.geo.lat - q.lat;
+        const dLon = wrapAngle(P.geo.lon - q.lon);
+        if (Math.abs(dLat) + Math.abs(dLon) < 1e-14) break;
+        this.moveTarget(g, dLat, dLon);
+      }
+    }
+    return true;
+  }
+
+  /**
+   * One-finger drag: the globe turns under the finger. On the ground the
+   * grabbed point follows the finger (ground speed capped near the horizon);
+   * on space beside the globe the target moves by the same amount per pixel as
+   * at the screen centre, in the same direction.
+   */
+  private globeDrag(g: GlobeState, x: number, y: number, dx: number, dy: number): void {
+    const G = this.grabGeo;
+    if (G && this.targetOnGround(g)) {
+      const start = toGeo(g.body, g.target);
+      let ok = false;
+      for (let i = 0; i < 3; i++) {
+        const Q = this.groundAt(g, x, y, this.grabRaised);
+        if (!Q) break;
+        ok = true;
+        const q = toGeo(g.body, Q);
+        const dLat = G.lat - q.lat;
+        const dLon = wrapAngle(G.lon - q.lon);
+        if (Math.abs(dLat) + Math.abs(dLon) < 1e-14) break;
+        this.moveTarget(g, dLat, dLon);
+      }
+      if (ok) {
+        // Cap the step: a pixel near the horizon spans kilometres.
+        const now = toGeo(g.body, g.target);
+        const dLat = now.lat - start.lat;
+        const dLon = wrapAngle(now.lon - start.lon);
+        const step = Math.hypot(dLat, dLon * Math.cos(start.lat));
+        const alt = Math.max(this.world.altitudeAbove(g.body), MIN_ALTITUDE);
+        const ref = Math.max(alt, Math.min(this.grabRef, alt * 8));
+        const R = g.body.radius + start.h;
+        const maxStep = (2.5 * ref * this.radiansPerPixel() * Math.max(Math.hypot(dx, dy), 1)) / R;
+        if (step > maxStep) {
+          start.lat += (dLat * maxStep) / step;
+          start.lon = wrapAngle(start.lon + (dLon * maxStep) / step);
+          fromGeo(g.body, start, g.target);
+          this.apply();
+        }
+        return;
+      }
+    }
+    this.pixelDrag(g, dx, dy);
+  }
+
+  /** Moves the target as if the finger dragged the ground at the screen centre. */
+  private pixelDrag(g: GlobeState, dx: number, dy: number): void {
+    const { up, east, north } = localFrame(g.body, g.target, _up, _east, _north);
+    const h = _v.copy(north).multiplyScalar(Math.cos(g.heading)).addScaledVector(east, Math.sin(g.heading));
+    const right = _v2.crossVectors(h, up).normalize();
+    const mpp = g.distance * this.radiansPerPixel();
+    // Content follows the finger: the target moves the opposite way.
+    const move = _axis
+      .copy(right)
+      .multiplyScalar(-dx * mpp)
+      .addScaledVector(h, dy * mpp);
+    const geo = toGeo(g.body, g.target);
+    const r = Math.max(g.target.length(), 1);
+    this.moveTarget(g, move.dot(north) / r, move.dot(east) / (r * Math.max(Math.cos(geo.lat), 0.02)));
+  }
+
+  /** Heading only (radians; positive turns the view to the right). */
+  turn(dHeading: number): void {
+    const g = this.globe ?? this.ensureGlobe();
+    if (!g) return;
+    g.heading = wrapAngle(g.heading - dHeading);
+    this.apply();
+  }
+
+  /** Tilt only (radians; positive toward the horizon), clamped to the altitude's range and the ground. */
+  tiltBy(dTilt: number): void {
+    const g = this.globe ?? this.ensureGlobe();
+    if (!g) return;
+    const alt = Math.max(this.world.altitudeAbove(g.body), MIN_ALTITUDE);
+    const clear = this.minAltitudeHere(g.body) - toGeo(g.body, g.target).h + 0.3;
+    const groundLimit = Math.acos(Math.max(-1, Math.min(1, clear / Math.max(g.distance, 1e-3))));
+    const max = Math.min(maxTiltFor(alt), groundLimit);
+    let t = g.tilt + dTilt;
+    if (dTilt > 0) t = Math.min(t, Math.max(max, g.tilt)); // never further past the limit
+    t = Math.max(0, t);
+    g.tilt = t;
+    this.apply();
+  }
+
+  // ------------------------------------------------------------- zoom (both rigs)
+
+  private resetPivot(): void {
+    this.globePivot = undefined;
+    this.freePivot = null;
+  }
 
   /**
    * Zoom by `z` natural-log units toward (z > 0) or away from (z < 0) the
-   * screen point. Zooming in keeps the point under the cursor fixed; zooming
-   * out rises away from the nearest body and gently turns the view toward it,
-   * so a long zoom-out frames Earth → Solar System → Galaxy like Powers of Ten.
+   * screen point. Near a body: the globe rig (distance only). Far out: the
+   * free camera moves along the pointer ray (deep-sky targets: toward them),
+   * and zooming out backs straight away — never turning the view.
    */
   applyZoom(z: number, x: number, y: number): void {
+    const g = this.ensureGlobe();
+    if (g && this.globeZoom(g, z, x, y)) return;
+    this.freeZoom(z, x, y);
+    this.enforceMinAltitude();
+  }
+
+  private freeZoom(z: number, x: number, y: number): void {
     const world = this.world;
     const cam = world.camera;
     const nearest = world.nearestBody();
     const focus = world.focusBody();
     if (z > 0) {
-      this.pivot ??= this.choosePivot(x, y);
-      // A free glide that reaches a selected star or galaxy locks onto it.
-      if (this.pivot.kind === 'free') this.pivot = this.deepPivot(this.pivot.dir, x, y) ?? this.pivot;
-      const p = this.pivot;
+      this.freePivot ??= this.chooseFreePivot(x, y);
+      if (this.freePivot.kind === 'free')
+        this.freePivot = this.deepPivot(this.freePivot.dir, x, y) ?? this.freePivot;
+      const p = this.freePivot;
       if (p.kind === 'target' && p.deep) {
-        // Deep-sky object: approach its centre, stop at its own distance
-        // (a few radii from a star, a galaxy filling the view).
+        // Deep-sky object: approach its centre, stop at its own distance.
         const target = cam.helioToAnchor(p.deep.position(_v3), _v3);
         const toT = target.sub(cam.position);
         const dist = toT.length();
@@ -455,137 +697,72 @@ export class OrbitController implements GestureHandler {
         return;
       }
       if (p.kind === 'free' || !p.body) {
-        // Empty space: glide along the pointer direction, scaled by the distance
-        // to the nearest body (or the deep-sky focus, so it is never overshot).
         const deep = world.deepFocus();
         const s = Math.max(
           Math.min(nearest.altitude, focus.altitude, deep ? deep.distance * 0.5 : Infinity),
           MIN_ALTITUDE,
         );
         cam.position.addScaledVector(p.dir, s * (1 - Math.exp(-z)));
+        // Gliding into the void must not carry us past the edge of everything.
+        const out = world.focusBody();
+        if (out.altitude > MAX_DISTANCE) {
+          const fromC = _v.copy(cam.position).sub(out.centre).normalize();
+          cam.position.copy(out.centre).addScaledVector(fromC, MAX_DISTANCE + out.body.radius);
+        }
         return;
       }
-      const target = this.pivotInAnchor(p, _pivotPos);
-      const toP = _pivotDir.copy(target).sub(cam.position);
+      // A body's surface under the pointer: straight along the ray (it stays under the pointer).
+      const c = cam.bodyInAnchor(world.universe, p.body, _v2);
+      const target = _v3
+        .copy(p.local)
+        .applyMatrix3(cam.bodyRotationInAnchor(world.universe, p.body, _m))
+        .add(c);
+      const toP = target.sub(cam.position);
       const dist = toP.length();
       if (dist <= 0) return;
       const dir = toP.divideScalar(dist);
-      if (p.steer) this.steerToward(dir, z);
-      const minDist = minAltitudeFor(p.body) * 1.5;
-      const next = Math.max(dist * Math.exp(-z), Math.min(minDist, dist));
+      const next = Math.max(dist * Math.exp(-z), Math.min(minAltitudeFor(p.body) * 1.5, dist));
       cam.position.addScaledVector(dir, dist - next);
-      if (!p.steer) this.keepUnderPointer(target, x, y);
       return;
     }
-    // Zoom out from a dominant deep-sky object: straight back from its centre.
     const deep = world.deepFocus();
     if (deep) {
-      this.zoomFocus = null;
-      this.zoomOrigin = null;
       _v.copy(cam.position).sub(deep.centre);
       const len = _v.length();
       if (len > 0) cam.position.copy(deep.centre).addScaledVector(_v.divideScalar(len), len * Math.exp(-z));
       return;
     }
-    // Zoom out near a body: back away from the point under the pointer, which
-    // stays exactly where it is on screen (no drift, no turning).
-    if (!this.pivot) {
-      const hit = world.pick(cam.position, world.rayFromScreen(x, y));
-      this.pivot = hit
-        ? this.surfacePivot(hit.body, hit.point, false)
-        : { kind: 'free', body: null, local: new Vector3(), dir: new Vector3(), steer: false };
-    }
-    const op = this.pivot;
-    if (op.kind === 'surface' && op.body && world.altitudeAbove(op.body) < op.body.radius * 2) {
-      const target = this.pivotInAnchor(op, _pivotPos);
-      _v.copy(cam.position).sub(target);
-      const len = _v.length();
-      if (len > 0) cam.position.copy(target).addScaledVector(_v.divideScalar(len), len * Math.exp(-z));
-      this.keepUnderPointer(target, x, y);
-      // Zooming back in returns to this point.
-      this.zoomFocus = op.body;
-      this.zoomOrigin = op.local.clone();
-      return;
-    }
-    // Further out (or nothing under the pointer): radial rise from the zoom-focus (or dominant) body's centre.
-    if (!this.zoomFocus) {
-      this.zoomFocus = focus.body;
-      // Remember the surface point below us (body-fixed) for the way back.
-      const c = cam.bodyInAnchor(world.universe, focus.body, new Vector3());
-      const rot = cam.bodyRotationInAnchor(world.universe, focus.body, new Matrix3()).transpose();
-      const local = cam.position.clone().sub(c).applyMatrix3(rot);
-      this.zoomOrigin = local;
-    }
-    focus.body = this.zoomFocus;
-    focus.centre = cam.bodyInAnchor(world.universe, focus.body, new Vector3());
-    focus.altitude = Math.max(world.altitudeAbove(focus.body), 0);
+    // Straight back along the pointer ray: whatever is under the pointer stays
+    // there (no turning), and zooming back in retraces the same path.
     const alt = Math.max(focus.altitude, MIN_ALTITUDE);
-    const newAlt = Math.min(alt * Math.exp(-z), MAX_DISTANCE);
-    _v.copy(cam.position).sub(focus.centre);
-    const len = _v.length();
-    if (len > 0) cam.position.copy(focus.centre).addScaledVector(_v.divideScalar(len), len + (newAlt - alt));
-    // Far out, relax the view toward the body so a long zoom-out frames it
-    // (none while the ground fills the view).
-    const R = focus.body.radius;
-    const w = smoothstep(Math.log(2 * R), Math.log(10 * R), Math.log(newAlt));
-    const alpha = (1 - Math.exp(z * 1.1)) * w;
-    if (alpha > 0) {
-      const fwd = cam.forward(_v2);
-      const toBody = _v.copy(focus.centre).sub(cam.position).normalize();
-      _q.setFromUnitVectors(fwd, toBody);
-      const target = _q.clone().multiply(cam.quaternion);
-      cam.quaternion.slerp(target, alpha).normalize();
-    }
+    const back = Math.min(alt * (Math.exp(-z) - 1), Math.max(MAX_DISTANCE - alt, 0));
+    cam.position.addScaledVector(world.rayFromScreen(x, y, _v), -back);
   }
 
-  /**
-   * Picks the zoom-in pivot once per gesture: the surface under the pointer
-   * (3D tiles, else the globe), else — pointer in empty space near the centre
-   * after a long zoom-out — the spot the zoom-out started from, else a body
-   * just beside the pointer, else free flight along the pointer ray.
-   */
-  private choosePivot(x: number, y: number): ZoomPivot {
+  private chooseFreePivot(x: number, y: number): FreePivot {
     const world = this.world;
     const cam = world.camera;
     const dir = world.rayFromScreen(x, y);
     const hit = world.pick(cam.position, dir);
-    // A selected star / galaxy near the pointer that dominates the view.
     const deep = this.deepPivot(dir, x, y);
     if (deep && (!hit || hit.distance > world.deepFocus()!.distance)) return deep;
-    const centred =
-      Math.hypot(x - world.width / 2, y - world.height / 2) < Math.min(world.width, world.height) * 0.12;
-    const surface = (body: BodyState, point: Vector3, steer: boolean): ZoomPivot => {
-      const p = this.surfacePivot(body, point, steer);
-      p.dir = dir;
-      return p;
-    };
-    // Powers-of-Ten return: aim at where the zoom-out began if it is roughly where we are looking.
-    const origin = centred ? this.zoomOriginInAnchor() : null;
-    if (origin && this.zoomFocus) {
-      const toOrigin = origin.clone().sub(cam.position);
-      const centreA = cam.bodyInAnchor(world.universe, this.zoomFocus, new Vector3());
-      const visible = origin.clone().sub(centreA).dot(toOrigin) < 0;
-      const offAxis = toOrigin.clone().normalize().angleTo(dir);
-      if (visible && (!hit || offAxis < 0.17)) return surface(this.zoomFocus, origin, true);
-    }
-    if (!centred) {
-      this.zoomFocus = null;
-      this.zoomOrigin = null;
-    }
-    if (hit) return surface(hit.body, hit.point, false);
-    const snap = world.snapTarget(dir, 28, this.zoomFocus);
+    if (hit)
+      return { kind: 'surface', body: hit.body, local: this.toLocal(hit.body, hit.point), dir, steer: false };
+    // Zoom magnetism: a body just beside the pointer (too small to hit) is the
+    // target; moving straight toward it keeps it where it is on screen.
+    const snap = world.snapTarget(dir, 28, this.homeBody);
     if (snap) {
       const h = world.pick(cam.position, snap.dir);
-      if (h) return surface(h.body, h.point, true);
+      if (h) {
+        const local = this.toLocal(h.body, h.point);
+        return { kind: 'surface', body: h.body, local, dir: snap.dir, steer: false };
+      }
     }
     return { kind: 'free', body: null, local: new Vector3(), dir, steer: false };
   }
 
-  /**
-   * Target pivot for the deep-sky focus when it dominates the view and lies
-   * near the pointer (within its own disc, or a generous radius around it).
-   */
-  private deepPivot(dir: Vector3, x: number, y: number): ZoomPivot | null {
+  /** Target pivot for the deep-sky focus when it dominates the view and lies near the pointer. */
+  private deepPivot(dir: Vector3, x: number, y: number): FreePivot | null {
     const world = this.world;
     const deep = world.deepFocus();
     if (!deep) return null;
@@ -607,197 +784,48 @@ export class OrbitController implements GestureHandler {
     };
   }
 
-  /** A surface pivot, stored body-fixed so it turns with its body. */
-  private surfacePivot(body: BodyState, point: Vector3, steer: boolean): ZoomPivot {
-    const world = this.world;
-    const cam = world.camera;
-    const c = cam.bodyInAnchor(world.universe, body, new Vector3());
-    const rot = cam.bodyRotationInAnchor(world.universe, body, new Matrix3()).transpose();
-    const local = point.clone().sub(c).applyMatrix3(rot);
-    return { kind: 'surface', body, local, dir: point.clone().sub(cam.position).normalize(), steer };
-  }
-
-  /** Anchor-frame position of a surface pivot now (it turns with its body). */
-  private pivotInAnchor(p: ZoomPivot, out: Vector3): Vector3 {
-    const world = this.world;
-    const c = world.camera.bodyInAnchor(world.universe, p.body!, new Vector3());
-    const rot = world.camera.bodyRotationInAnchor(world.universe, p.body!, _m);
-    return out.copy(p.local).applyMatrix3(rot).add(c);
-  }
-
-  /** Fixes the tilt/turn pivot for a gesture (the ground under the gesture centre). */
-  private lockTiltPivot(): void {
-    this.tiltPivot = this.computeTiltPivot();
-  }
-
-  private computeTiltPivot(): { point: Vector3; body: BodyState } {
-    const world = this.world;
-    const cx = this.pinchPivot?.x ?? world.width / 2;
-    const cy = this.pinchPivot?.y ?? world.height / 2;
-    const hit = world.pickScreen(cx, cy);
-    const body = hit?.body ?? world.nearestBody().body;
-    const c = world.camera.bodyInAnchor(world.universe, body, new Vector3());
-    const rot = world.camera.bodyRotationInAnchor(world.universe, body, new Matrix3()).transpose();
-    const point = hit
-      ? hit.point.clone().sub(c).applyMatrix3(rot)
-      : world.camera.position.clone().sub(c).applyMatrix3(rot);
-    return { point, body };
-  }
-
-  /** Current anchor-frame position of the remembered zoom-out origin. */
-  private zoomOriginInAnchor(): Vector3 | null {
-    if (!this.zoomFocus || !this.zoomOrigin) return null;
-    const world = this.world;
-    const c = world.camera.bodyInAnchor(world.universe, this.zoomFocus, new Vector3());
-    const rot = world.camera.bodyRotationInAnchor(world.universe, this.zoomFocus, new Matrix3());
-    return this.zoomOrigin.clone().applyMatrix3(rot).add(c);
-  }
-
-  /**
-   * Re-aims the view so `target` sits exactly under the pointer again (the
-   * per-frame horizon levelling would otherwise let it creep on long zooms).
-   */
-  private keepUnderPointer(target: Vector3, x: number, y: number): void {
-    const world = this.world;
-    const cam = world.camera;
-    const t = _aim.copy(target);
-    const nearest = world.nearestBody();
-    const want = () => _tmp.copy(t).sub(cam.position).normalize();
-    if (nearest.altitude > nearest.body.radius * 4) {
-      _q.setFromUnitVectors(world.rayFromScreen(x, y, _axis), want());
-      cam.quaternion.premultiply(_q).normalize();
-      return;
-    }
-    // Near a body: level the horizon, then turn about the local vertical and
-    // pitch about the level right axis (neither rolls); three rounds converge.
-    this.levelHorizon();
-    const up = world.upAt(nearest.body, cam.position, _upAim);
-    for (let i = 0; i < 3; i++) {
-      const w = want();
-      let h = world.rayFromScreen(x, y, _axis);
-      const yaw = signedAngleAbout(h, w, up);
-      if (Math.abs(yaw) > 1e-12) cam.quaternion.premultiply(_q.setFromAxisAngle(up, yaw));
-      h = world.rayFromScreen(x, y, _axis);
-      const right = cam.right(_rightAim);
-      const pitch = signedAngleAbout(h, w, right);
-      if (Math.abs(pitch) > 1e-12) cam.quaternion.premultiply(_q.setFromAxisAngle(right, pitch));
-      cam.quaternion.normalize();
-    }
-  }
-
-  /** Turns the view toward `dir` by an amount that grows with the zoom step. */
+  /** Deep space only: turns the view toward a star / galaxy being zoomed into. */
   private steerToward(dir: Vector3, z: number): void {
     const cam = this.world.camera;
     const fwd = cam.forward(_v2);
     const angle = fwd.angleTo(dir);
     if (angle < 1e-6) return;
     _q.setFromUnitVectors(fwd, dir);
-    // Larger corrections are made more slowly so the view never whips around.
     const t = Math.min(1, (1 - Math.exp(-z * 2.5)) * Math.min(1, 0.25 / angle + 0.3));
     cam.quaternion.premultiply(new Quaternion().slerp(_q, t)).normalize();
   }
 
-  /** Rotates the camera around the nearest body's centre (empty-space drag). */
+  // ------------------------------------------------------------- free camera
+
+  /** Rotates the camera around the selected deep-sky object (or the dominant body). */
   orbit(yaw: number, pitch: number): void {
     const cam = this.world.camera;
-    // Around the selected star / galaxy when it dominates, else the dominant body.
     const centre = this.world.deepFocus()?.centre ?? this.world.focusBody().centre;
     if (yaw !== 0) this.rotateCameraAbout(centre, cam.up(_axis), yaw);
     if (pitch !== 0) this.rotateCameraAbout(centre, cam.right(_axis), pitch);
   }
 
-  /**
-   * Heading (about local up through the pivot under the screen centre) and
-   * pitch (about the camera's right axis through the same pivot).
-   */
-  tilt(heading: number, pitch: number): void {
-    const world = this.world;
-    const cam = world.camera;
-    // Locked per gesture (no re-picking while tiles stream in); one-off tilts pick once.
-    const tp = this.tiltPivot ?? this.computeTiltPivot();
-    const body = tp.body;
-    const c = cam.bodyInAnchor(world.universe, body, new Vector3());
-    const pivot = tp.point
-      .clone()
-      .applyMatrix3(cam.bodyRotationInAnchor(world.universe, body, _m))
-      .add(c);
-    const up = world.upAt(body, pivot, new Vector3());
-    if (heading !== 0) this.rotateCameraAbout(pivot, up, heading);
-    if (pitch !== 0) {
-      const pos0 = cam.position.clone();
-      const q0 = cam.quaternion.clone();
-      const right = cam.right(new Vector3());
-      const was = this.tiltState(body, pivot, up);
-      const apply = (a: number) => {
-        cam.position.copy(pos0);
-        cam.quaternion.copy(q0);
-        this.rotateCameraAbout(pivot, right, a);
-      };
-      apply(pitch);
-      if (!this.tiltAllowed(body, pivot, up, was)) {
-        // Clamp: go as far as the limits allow (bisection on the step).
-        let lo = 0;
-        let hi = 1;
-        for (let i = 0; i < 8; i++) {
-          const mid = (lo + hi) / 2;
-          apply(pitch * mid);
-          if (this.tiltAllowed(body, pivot, up, was)) lo = mid;
-          else hi = mid;
-        }
-        apply(pitch * lo);
-      }
-    }
-  }
-
-  /** View elevation above the horizon and tilt at the pivot (rad). */
-  private tiltState(body: BodyState, pivot: Vector3, pivotUp: Vector3): { elev: number; tilt: number } {
-    const world = this.world;
-    const cam = world.camera;
-    const camUp = world.upAt(body, cam.position, _tmp);
-    const elev = Math.asin(Math.max(-1, Math.min(1, cam.forward(_v).dot(camUp))));
-    const toCam = _v2.copy(cam.position).sub(pivot);
-    const tilt = toCam.lengthSq() > 1 ? toCam.angleTo(pivotUp) : 0;
-    return { elev, tilt };
-  }
-
-  /**
-   * Tilt limits: the view stays between straight down and slightly above the
-   * horizon, the tilt at the pivot within the altitude's range, the camera
-   * above ground. A move back toward the allowed range is always allowed.
-   */
-  private tiltAllowed(
-    body: BodyState,
-    pivot: Vector3,
-    pivotUp: Vector3,
-    was: { elev: number; tilt: number },
-  ): boolean {
-    const world = this.world;
-    const now = this.tiltState(body, pivot, pivotUp);
-    const alt = world.altitudeAbove(body);
-    if (alt < minAltitudeFor(body)) return false;
-    if (now.elev < -Math.PI / 2 + 0.001) return false;
-    // Never swing over the top (past straight down the view would turn upside down).
-    if (world.camera.up(_v).dot(world.upAt(body, world.camera.position, _v2)) < -1e-6) return false;
-    if (now.elev > MAX_VIEW_ELEVATION && now.elev > was.elev) return false;
-    const maxTilt = maxTiltFor(alt);
-    if (now.tilt > maxTilt && now.tilt > was.tilt) return false;
-    return true;
+  /** Looks around in place (deep space, nothing to orbit). */
+  look(yaw: number, pitch: number): void {
+    const cam = this.world.camera;
+    if (yaw !== 0) cam.quaternion.premultiply(_q.setFromAxisAngle(cam.up(_axis), yaw));
+    if (pitch !== 0) cam.quaternion.premultiply(_q.setFromAxisAngle(cam.right(_axis), pitch));
+    cam.quaternion.normalize();
   }
 
   // ---------------------------------------------------------------- helpers
 
-  private setInertia(mode: DragMode, a: number, b: number, body: BodyState | null): void {
-    // Smooth velocity estimate
+  private setInertia(mode: DragMode, a: number, b: number): void {
     if (this.inertia.mode === mode) {
       this.inertia.a = this.inertia.a * 0.5 + a * 0.5;
       this.inertia.b = this.inertia.b * 0.5 + b * 0.5;
     } else {
-      this.inertia = { mode, a, b, body };
+      this.inertia = { mode, a, b };
     }
   }
 
   private radiansPerPixel(): number {
-    return ((this.world.camera.fovY * Math.PI) / 180 / this.world.height) * 1.2;
+    return (this.world.camera.fovY * Math.PI) / 180 / this.world.height;
   }
 
   private rotateCameraAbout(pivot: Vector3, axis: Vector3, angle: number): void {
@@ -807,82 +835,9 @@ export class OrbitController implements GestureHandler {
     cam.quaternion.premultiply(_q).normalize();
   }
 
-  /** Geocentric lon/lat (rad) and radius of an anchor-frame point in a body's fixed frame. */
-  private bodyLonLat(body: BodyState, p: Vector3): { lon: number; lat: number; r: number } {
-    const world = this.world;
-    const c = world.camera.bodyInAnchor(world.universe, body, new Vector3());
-    world.camera.bodyRotationInAnchor(world.universe, body, _m);
-    const local = _v.copy(p).sub(c).applyMatrix3(_mt.copy(_m).transpose());
-    const r = local.length();
-    return { lon: Math.atan2(local.y, local.x), lat: Math.asin(local.z / r), r };
-  }
-
-  /** Grab-drag: rotate the camera about the body so the grabbed point follows the pointer. */
-  private applyGrab(x: number, y: number, movedPx: number): { dLon: number; dLat: number } | null {
-    const g = this.grab!;
-    const world = this.world;
-    const cam = world.camera;
-    const c = cam.bodyInAnchor(world.universe, g.body, new Vector3());
-    const dir = world.rayFromScreen(x, y);
-    // Ray vs grab sphere; if it misses, use the closest point (pointer beyond the limb).
-    const oc = _v.copy(cam.position).sub(c);
-    const b = oc.dot(dir);
-    const cc = oc.lengthSq() - g.radius * g.radius;
-    const disc = b * b - cc;
-    let point: Vector3;
-    if (disc >= 0) {
-      const t = -b - Math.sqrt(disc);
-      point = cam.position.clone().addScaledVector(dir, Math.max(t, 0));
-    } else {
-      const t = -b;
-      point = cam.position.clone().addScaledVector(dir, t).sub(c).setLength(g.radius).add(c);
-    }
-    const ll = this.bodyLonLat(g.body, point);
-    let dLon = g.lon - ll.lon;
-    if (dLon > Math.PI) dLon -= 2 * Math.PI;
-    if (dLon < -Math.PI) dLon += 2 * Math.PI;
-    const dLat = g.lat - ll.lat;
-    // Damp near the limb where the mapping becomes unstable.
-    let k = disc >= 0 ? 1 : 0.35;
-    // Near the horizon a pixel spans a huge distance: cap the ground speed to
-    // a few times what a pixel covers near the camera, so panning never rushes.
-    const step = Math.hypot(dLon * Math.cos(g.lat), dLat);
-    const alt = Math.max(world.altitudeAbove(g.body), MIN_ALTITUDE);
-    const ref = Math.max(alt, Math.min(g.distance, alt * 8));
-    const maxStep = (2.5 * ref * this.radiansPerPixel() * Math.max(movedPx, 1)) / g.radius;
-    if (step * k > maxStep) k = maxStep / step;
-    this.rotateAboutBody(g.body, dLon * k, dLat * k);
-    return { dLon: dLon * k, dLat: dLat * k };
-  }
-
-  /** Moves the camera by (dLon, dLat) radians around a body, keeping its heading. */
-  rotateAboutBody(body: BodyState, dLon: number, dLat: number): void {
-    const world = this.world;
-    const cam = world.camera;
-    const c = cam.bodyInAnchor(world.universe, body, new Vector3());
-    const rot = cam.bodyRotationInAnchor(world.universe, body, new Matrix3());
-    const polar = _axis.copy(Z).applyMatrix3(rot).normalize();
-    // Panning keeps the altitude (the ellipsoid is not a sphere).
-    const alt0 = world.altitudeAbove(body);
-    if (dLon !== 0) this.rotateCameraAbout(c, polar, dLon);
-    if (dLat !== 0) {
-      const rel = _v.copy(cam.position).sub(c);
-      const east = new Vector3().crossVectors(polar, rel).normalize();
-      if (east.lengthSq() < 0.5) return;
-      // Don't cross the poles.
-      const lat = Math.asin(Math.max(-1, Math.min(1, rel.clone().normalize().dot(polar))));
-      const newLat = lat + dLat;
-      if (Math.abs(newLat) > (89.5 * Math.PI) / 180) return;
-      // Positive rotation about east lowers latitude.
-      this.rotateCameraAbout(c, east, -dLat);
-    }
-    const dAlt = alt0 - world.altitudeAbove(body);
-    if (Math.abs(dAlt) > 1e-6) cam.position.addScaledVector(world.upAt(body, cam.position, _v2), dAlt);
-  }
-
   /**
-   * Soft collision: never below MIN_ALTITUDE (or terrain) above the nearest
-   * body. Terrain that appears as tiles refine lifts the camera smoothly.
+   * Soft collision for the free camera (and free flight): never below
+   * MIN_ALTITUDE (or terrain) above the nearest body.
    */
   enforceMinAltitude(dt = 1 / 60): void {
     const world = this.world;
@@ -893,7 +848,6 @@ export class OrbitController implements GestureHandler {
     const alt = world.altitudeAbove(nearest.body);
     if (alt < min) {
       const up = world.upAt(nearest.body, world.camera.position, new Vector3());
-      // Below the body's own surface: correct at once. Below newly known terrain: ease up.
       const lift = alt < hard ? min - alt : (min - alt) * (1 - Math.exp(-10 * dt));
       world.camera.position.addScaledVector(up, lift);
     }
