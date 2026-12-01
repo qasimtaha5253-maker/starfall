@@ -31,7 +31,9 @@ const WHEEL_GESTURE_GAP_MS = 260;
 /** Two-finger vertical drag: tilt per pixel of finger travel (rad). */
 const TILT_PER_PX = 0.0045;
 /** Highest the view may look above the horizon (rad, ≈ 11°). */
-const MAX_VIEW_ELEVATION = 0.2;
+const MAX_VIEW_ELEVATION = 0.03;
+/** How quickly the view follows a two-finger tilt (1/s): smooth, never steppy. */
+const TILT_RESPONSE = 22;
 
 /**
  * Largest tilt (angle between the view and straight down, measured at the
@@ -99,7 +101,7 @@ export class OrbitController implements GestureHandler {
   private pendingZoom = 0;
   private zoomAt = { x: 0, y: 0 };
   private dragMode: DragMode = null;
-  private grab: { body: BodyState; radius: number; lon: number; lat: number } | null = null;
+  private grab: { body: BodyState; radius: number; lon: number; lat: number; distance: number } | null = null;
   private inertia = { mode: null as DragMode, a: 0, b: 0, body: null as BodyState | null };
   private lastDragTime = 0;
   private pinchPivot: { x: number; y: number } | null = null;
@@ -110,6 +112,10 @@ export class OrbitController implements GestureHandler {
   private pinching = false;
   /** Action the current two-finger gesture was locked to. */
   private pinchMode: PinchUpdate['mode'] = null;
+  /** Two-finger tilt still to apply (rad), eased per frame. */
+  private pendingTilt = 0;
+  /** Camera pose when the current one-finger drag began (undone if it becomes a pinch). */
+  private dragUndo: { pos: Vector3; q: Quaternion; anchor: string } | null = null;
   /** Smoothed pinch zoom rate (ln units / s) for release inertia. */
   private pinchRate = 0;
   private lastPinchTime = 0;
@@ -170,6 +176,11 @@ export class OrbitController implements GestureHandler {
     if (!this.enabled) return;
     this.inertia.mode = null;
     this.zoomFocus = null;
+    // A new one-finger drag never zooms: drop any zoom still easing out of a pinch.
+    this.pendingZoom = 0;
+    this.pendingTilt = 0;
+    const cam = this.world.camera;
+    this.dragUndo = { pos: cam.position.clone(), q: cam.quaternion.clone(), anchor: cam.anchor.body };
     this.lastDragTime = performance.now();
     if (button === 'secondary') {
       this.dragMode = 'tilt';
@@ -189,7 +200,7 @@ export class OrbitController implements GestureHandler {
     const hit = world.pickScreen(x, y);
     if (hit) {
       const ll = this.bodyLonLat(hit.body, hit.point);
-      this.grab = { body: hit.body, radius: ll.r, lon: ll.lon, lat: ll.lat };
+      this.grab = { body: hit.body, radius: ll.r, lon: ll.lon, lat: ll.lat, distance: hit.distance };
       this.dragMode = 'grab';
       return;
     }
@@ -205,7 +216,13 @@ export class OrbitController implements GestureHandler {
         .setLength(nearest.body.radius)
         .add(nearest.centre);
       const ll = this.bodyLonLat(nearest.body, point);
-      this.grab = { body: nearest.body, radius: ll.r, lon: ll.lon, lat: ll.lat };
+      this.grab = {
+        body: nearest.body,
+        radius: ll.r,
+        lon: ll.lon,
+        lat: ll.lat,
+        distance: point.distanceTo(cam.position),
+      };
       this.dragMode = 'grab';
       return;
     }
@@ -218,7 +235,7 @@ export class OrbitController implements GestureHandler {
     const dt = Math.max((now - this.lastDragTime) / 1000, 1 / 240);
     this.lastDragTime = now;
     if (this.dragMode === 'grab' && this.grab) {
-      const d = this.applyGrab(x, y);
+      const d = this.applyGrab(x, y, Math.hypot(dx, dy));
       if (d) this.setInertia('grab', d.dLon / dt, d.dLat / dt, this.grab.body);
     } else if (this.dragMode === 'orbit') {
       const k = this.radiansPerPixel();
@@ -248,14 +265,29 @@ export class OrbitController implements GestureHandler {
     this.lockTiltPivot();
     this.pinching = true;
     this.pinchMode = null;
+    this.pendingTilt = 0;
     this.pinchRate = 0;
     this.lastPinchTime = performance.now();
   }
 
+  /** The first finger's drag was the start of a two-finger gesture: put the camera back. */
+  onDragCancel(): void {
+    const u = this.dragUndo;
+    const cam = this.world.camera;
+    if (u && u.anchor === cam.anchor.body) {
+      cam.position.copy(u.pos);
+      cam.quaternion.copy(u.q);
+    }
+    this.dragUndo = null;
+    this.inertia.mode = null;
+    this.dragMode = null;
+    this.grab = null;
+  }
+
   /**
    * Two fingers: the recogniser locks each gesture to one action — pinch
-   * zooms toward the point first touched, twist turns the heading, a vertical
-   * drag tilts, any other drag pans the ground under the fingers.
+   * zooms toward the point first touched, twist turns the heading, dragging
+   * both fingers up or down tilts. Two fingers never pan.
    */
   onPinch(u: PinchUpdate): void {
     if (!this.enabled || !u.mode) return;
@@ -276,13 +308,8 @@ export class OrbitController implements GestureHandler {
     } else if (u.mode === 'rotate') {
       if (u.rotation !== 0) this.tilt(u.rotation, 0);
     } else if (u.mode === 'tilt') {
-      if (u.tiltPx !== 0) this.tilt(0, -u.tiltPx * TILT_PER_PX);
-    } else if (u.mode === 'pan') {
-      if (u.recognised) this.startGrab(u.cx, u.cy);
-      else if (this.dragMode === 'grab' && this.grab) {
-        const d = this.applyGrab(u.cx, u.cy);
-        if (d) this.setInertia('grab', d.dLon / dt, d.dLat / dt, this.grab.body);
-      }
+      // Eased in update(): follows the fingers smoothly whatever the touch event rate.
+      this.pendingTilt += -u.tiltPx * TILT_PER_PX;
     }
   }
 
@@ -294,13 +321,9 @@ export class OrbitController implements GestureHandler {
     if (this.pinchMode === 'zoom' && recent) {
       this.pendingZoom = Math.max(-1, Math.min(1, this.pendingZoom + this.pinchRate * 0.12));
     }
-    if (this.pinchMode === 'pan') {
-      if (!recent) this.inertia.mode = null;
-      this.dragMode = null;
-      this.grab = null;
-    }
     this.pinchMode = null;
-    this.tiltPivot = null;
+    // The tilt pivot stays until the eased tilt has caught up (see update()).
+    if (Math.abs(this.pendingTilt) < 1e-5) this.tiltPivot = null;
   }
 
   onTap(x: number, y: number): void {
@@ -344,6 +367,17 @@ export class OrbitController implements GestureHandler {
       this.pendingZoom = 0;
       // Gesture over: the next zoom picks a fresh pivot.
       if (!this.pinching && performance.now() - this.lastWheel > WHEEL_GESTURE_GAP_MS) this.pivot = null;
+    }
+
+    // Two-finger tilt, eased toward the fingers.
+    if (Math.abs(this.pendingTilt) > 1e-6) {
+      const take = this.pendingTilt * (1 - Math.exp(-TILT_RESPONSE * dt));
+      this.pendingTilt -= take;
+      this.tilt(0, take);
+      if (Math.abs(this.pendingTilt) <= 1e-6) {
+        this.pendingTilt = 0;
+        if (!this.pinching) this.tiltPivot = null;
+      }
     }
 
     // Inertia
@@ -784,7 +818,7 @@ export class OrbitController implements GestureHandler {
   }
 
   /** Grab-drag: rotate the camera about the body so the grabbed point follows the pointer. */
-  private applyGrab(x: number, y: number): { dLon: number; dLat: number } | null {
+  private applyGrab(x: number, y: number, movedPx: number): { dLon: number; dLat: number } | null {
     const g = this.grab!;
     const world = this.world;
     const cam = world.camera;
@@ -809,9 +843,16 @@ export class OrbitController implements GestureHandler {
     if (dLon < -Math.PI) dLon += 2 * Math.PI;
     const dLat = g.lat - ll.lat;
     // Damp near the limb where the mapping becomes unstable.
-    const limb = disc >= 0 ? 1 : 0.35;
-    this.rotateAboutBody(g.body, dLon * limb, dLat * limb);
-    return { dLon: dLon * limb, dLat: dLat * limb };
+    let k = disc >= 0 ? 1 : 0.35;
+    // Near the horizon a pixel spans a huge distance: cap the ground speed to
+    // a few times what a pixel covers near the camera, so panning never rushes.
+    const step = Math.hypot(dLon * Math.cos(g.lat), dLat);
+    const alt = Math.max(world.altitudeAbove(g.body), MIN_ALTITUDE);
+    const ref = Math.max(alt, Math.min(g.distance, alt * 8));
+    const maxStep = (2.5 * ref * this.radiansPerPixel() * Math.max(movedPx, 1)) / g.radius;
+    if (step * k > maxStep) k = maxStep / step;
+    this.rotateAboutBody(g.body, dLon * k, dLat * k);
+    return { dLon: dLon * k, dLat: dLat * k };
   }
 
   /** Moves the camera by (dLon, dLat) radians around a body, keeping its heading. */
@@ -821,6 +862,8 @@ export class OrbitController implements GestureHandler {
     const c = cam.bodyInAnchor(world.universe, body, new Vector3());
     const rot = cam.bodyRotationInAnchor(world.universe, body, new Matrix3());
     const polar = _axis.copy(Z).applyMatrix3(rot).normalize();
+    // Panning keeps the altitude (the ellipsoid is not a sphere).
+    const alt0 = world.altitudeAbove(body);
     if (dLon !== 0) this.rotateCameraAbout(c, polar, dLon);
     if (dLat !== 0) {
       const rel = _v.copy(cam.position).sub(c);
@@ -833,6 +876,8 @@ export class OrbitController implements GestureHandler {
       // Positive rotation about east lowers latitude.
       this.rotateCameraAbout(c, east, -dLat);
     }
+    const dAlt = alt0 - world.altitudeAbove(body);
+    if (Math.abs(dAlt) > 1e-6) cam.position.addScaledVector(world.upAt(body, cam.position, _v2), dAlt);
   }
 
   /**

@@ -470,5 +470,26 @@ src/
     K-band luminosities are matched more leniently (the manifest records the
     catalogue's fields), and cosmic-scale flights use a pure-zoom path (the
     van Wijk form lost precision at Earth → 5 Gly ratios).
+- **Touch gestures, round 3.** One finger only pans; two fingers only zoom,
+  rotate or tilt (the two-finger pan from round 2 is gone).
+  - A touch drag waits ~100 ms / 10 px for a possible second finger; a
+    second finger within 350 ms of the first undoes whatever the first moved.
+    A new one-finger drag cancels any zoom still easing out of a pinch.
+  - Any two-finger drag with both fingers moving the same way (diagonals
+    included) tilts by its vertical travel; while the fingers travel
+    together, zoom needs a ~35 % spread change and rotation ~30° of twist, so
+    a tilt's natural spread never becomes a zoom.
+  - Tilt is eased toward the fingers every frame (no stepping), level, and
+    clamped between straight down and the horizon.
+  - Panning keeps the altitude exactly and caps ground speed near the
+    horizon (grabs kilometres away no longer rush). Double-tap timing is
+    tighter (tap ≤ 300 ms, second within 280 ms).
+  - `?diag` shows the recognised gesture (pan / zoom / rotate / tilt /
+    undecided / double-tap / long-press).
+  - Tests: `inputManager.test.ts` drives the input manager with simulated
+    touch sequences (staggered second fingers early and late, diagonal tilt
+    with spread, tap-then-drag, pinch then one finger);
+    `pinchGesture.test.ts`; `orbitTouch.test.ts` (constant-altitude pan,
+    capped horizon grab, no zoom after a pinch, undo, smooth clamped tilt).
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).

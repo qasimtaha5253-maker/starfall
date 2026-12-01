@@ -12,6 +12,8 @@ export interface GestureHandler {
   onDragStart?(button: DragButton, x: number, y: number): void;
   onDrag?(button: DragButton, x: number, y: number, dx: number, dy: number): void;
   onDragEnd?(button: DragButton): void;
+  /** A one-finger drag turned out to be the start of a two-finger gesture: undo it. */
+  onDragCancel?(): void;
   /** Two-finger gesture update (locked to one action once recognised). */
   onPinch?(u: PinchUpdate): void;
   onPinchStart?(cx: number, cy: number): void;
@@ -32,9 +34,18 @@ interface PointerInfo {
 }
 
 const TAP_MAX_MOVE = 8;
-const TAP_MAX_TIME = 350;
-const DOUBLE_TAP_TIME = 320;
+const TAP_MAX_TIME = 300;
+const DOUBLE_TAP_TIME = 280;
 const LONG_PRESS_TIME = 550;
+/** A touch drag waits this long (ms) or this far (px) for a possible second finger. */
+export const DRAG_DELAY_MS = 100;
+export const DRAG_DELAY_PX = 10;
+/** A second finger this soon (ms) after the first undoes the first finger's drag. */
+export const DRAG_UNDO_MS = 350;
+
+/** What the last touch gesture was recognised as (shown in `?diag`). */
+export type GestureName =
+  'none' | 'undecided' | 'pan' | 'zoom' | 'rotate' | 'tilt' | 'double-tap' | 'long-press';
 
 export class InputManager {
   handler: GestureHandler | null = null;
@@ -57,6 +68,12 @@ export class InputManager {
   onKeyDown: ((e: KeyboardEvent) => void) | null = null;
   /** Pointer type of the latest press ('touch', 'mouse', 'pen'). */
   lastPointerType = 'mouse';
+  /** Current / last recognised gesture. */
+  gesture: GestureName = 'none';
+  /** A touch press that has not yet become a drag (waiting for a second finger). */
+  private pendingDrag: { x0: number; y0: number; t0: number } | null = null;
+  /** When the first finger of the current touch sequence went down. */
+  private firstDown = 0;
 
   constructor(private readonly el: HTMLElement) {
     const on = <K extends keyof HTMLElementEventMap>(
@@ -111,17 +128,33 @@ export class InputManager {
         this.moved = true; // not a tap
         if (this.dragButton) this.handler?.onDragEnd?.(this.dragButton);
         this.dragButton = null;
+        this.pendingDrag = null;
+        this.gesture = 'long-press';
         this.handler?.onLongPress?.(x, y);
       }, LONG_PRESS_TIME);
     }
     if (this.pointers.size === 2) {
-      if (this.dragButton) this.handler?.onDragEnd?.(this.dragButton);
+      // A second finger: whatever the first did becomes part of a two-finger gesture.
+      this.pendingDrag = null;
+      if (this.dragButton) {
+        if (e.pointerType === 'touch' && performance.now() - this.firstDown < DRAG_UNDO_MS)
+          this.handler?.onDragCancel?.();
+        else this.handler?.onDragEnd?.(this.dragButton);
+      }
       this.dragButton = null;
+      this.gesture = 'undecided';
       const [a, b] = [...this.pointers.values()];
       this.pinch = new PinchTracker();
       const c = this.pinch.start(a, b);
       this.handler?.onPinchStart?.(c.x, c.y);
     } else if (this.pointers.size === 1) {
+      this.firstDown = performance.now();
+      if (e.pointerType === 'touch') {
+        // Wait briefly: this may be the first finger of a pinch / tilt / twist.
+        this.pendingDrag = { x0: e.clientX, y0: e.clientY, t0: this.firstDown };
+        this.gesture = 'undecided';
+        return;
+      }
       const secondary = e.button === 2 || e.ctrlKey || e.shiftKey;
       this.dragButton = secondary ? 'secondary' : 'primary';
       this.handler?.onDragStart?.(this.dragButton, e.clientX, e.clientY);
@@ -134,6 +167,7 @@ export class InputManager {
     if (!this.pinch || this.pointers.size < 2) return;
     const [a, b] = [...this.pointers.values()];
     const u = this.pinch.update(a, b);
+    this.gesture = u.mode ?? 'undecided';
     this.handler?.onPinch?.(u);
     this.any();
   };
@@ -155,6 +189,18 @@ export class InputManager {
     }
     if (this.pointers.size >= 2 && this.pinch) {
       if (!this.pinchFrame) this.pinchFrame = requestAnimationFrame(this.flushPinch);
+    } else if (this.pendingDrag && this.pointers.size === 1) {
+      const pd = this.pendingDrag;
+      const far = Math.hypot(p.x - pd.x0, p.y - pd.y0) >= DRAG_DELAY_PX;
+      if (far || performance.now() - pd.t0 >= DRAG_DELAY_MS) {
+        // Still one finger: start the pan from where it touched down (catching up at once).
+        this.pendingDrag = null;
+        this.dragButton = 'primary';
+        this.gesture = 'pan';
+        this.handler?.onDragStart?.('primary', pd.x0, pd.y0);
+        this.handler?.onDrag?.('primary', p.x, p.y, p.x - pd.x0, p.y - pd.y0);
+        this.any();
+      }
     } else if (this.dragButton && (dx !== 0 || dy !== 0)) {
       this.handler?.onDrag?.(this.dragButton, e.clientX, e.clientY, dx, dy);
       this.any();
@@ -171,6 +217,7 @@ export class InputManager {
     if (!p) return;
     this.cancelLongPress();
     this.pointers.delete(e.pointerId);
+    this.pendingDrag = null;
     if (this.el.hasPointerCapture(e.pointerId)) this.el.releasePointerCapture(e.pointerId);
     if (this.pinch && this.pointers.size < 2) {
       if (this.pinchFrame) {
@@ -194,6 +241,7 @@ export class InputManager {
         now - this.lastTap.time < DOUBLE_TAP_TIME &&
         Math.hypot(e.clientX - this.lastTap.x, e.clientY - this.lastTap.y) < 30
       ) {
+        this.gesture = 'double-tap';
         this.handler?.onDoubleTap?.(e.clientX, e.clientY);
         this.lastTap.time = 0;
       } else {
