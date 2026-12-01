@@ -32,8 +32,9 @@ const SETS: Record<
   PointSet,
   { gain: number; maxSize: number; fog: number; phys: number; fade: (D: number) => number }
 > = {
-  twoMrs: { gain: 0.55, maxSize: 7, fog: 0, phys: 1e-4, fade: (D) => band(D, 0.03, 0.12, 4, 16) },
-  sdss: { gain: 2, maxSize: 6, fog: 4, phys: 1e-4, fade: (D) => band(D, 0.15, 0.6, 9, 30) },
+  // Real survey galaxies: the highlight of the nearby universe.
+  twoMrs: { gain: 3, maxSize: 7, fog: 4, phys: 1e-4, fade: (D) => band(D, 0.03, 0.12, 4, 16) },
+  sdss: { gain: 3, maxSize: 6, fog: 4, phys: 1e-4, fade: (D) => band(D, 0.15, 0.6, 9, 30) },
   // Depth fog keeps only the cells nearest the camera bright, so the web reads
   // in 3D instead of averaging out along the line of sight.
   near: { gain: 4, maxSize: 5, fog: 3, phys: 1e-3, fade: (D) => band(D, 0.25, 0.9, 6, 18) },
@@ -50,12 +51,14 @@ function pointMaterial(): ShaderMaterial {
       uMaxSize: { value: 6 },
       uFog: { value: 0 },
       uPhys: { value: 1e-4 },
+      uFalloff: { value: 2 },
     },
     vertexShader: /* glsl */ `
       ${LOGDEPTH_VERT_PARS}
       attribute vec4 aPoint;
       uniform float uFog;
       uniform float uPhys;
+      uniform float uFalloff;
       uniform float uScale;
       uniform float uGain;
       uniform float uPpr;
@@ -67,7 +70,7 @@ function pointMaterial(): ShaderMaterial {
         vec4 mv = modelViewMatrix * vec4(aPoint.xyz, 1.0);
         float d = max(length(mv.xyz), 1e-6);
         // Brightness relative to the current scale, so every zoom level is exposed alike.
-        float I = uGain * pow(10.0, aPoint.w) * (uScale * uScale) / (d * d);
+        float I = uGain * pow(10.0, aPoint.w) * pow(min(uScale / d, 30.0), uFalloff);
         if (uFog > 0.0) I *= exp(-pow(d / (uFog * uScale), 2.0));
         // Real angular size up close (a galaxy ~100,000 ly; a web clump ~10 Mly).
         float phys = uPhys / d * uPpr / uPixelRatio;
@@ -262,6 +265,9 @@ export class CosmosLayer extends Layer {
       u.uMaxSize.value = cfg.maxSize;
       u.uFog.value = cfg.fog;
       u.uPhys.value = cfg.phys;
+      // Inside a survey, a sky full of galaxies (gentle falloff); from far away,
+      // the inverse square so the dense survey does not glare.
+      u.uFalloff.value = kind === 'twoMrs' || kind === 'sdss' ? 1 + smoothstep(log(0.3), log(2), log(D)) : 2;
     }
     this.active = any;
     if (!any) return;
