@@ -7,11 +7,18 @@ import { Vector3 } from 'three';
 import type { SmallBody } from '../../api/sbdb';
 import type { Universe } from '../engine/Universe';
 import { EQJ_TO_ECL, raDecToEquatorial } from '../engine/frames';
-import { formatDistanceString, METERS_PER_AU, METERS_PER_KM, METERS_PER_LY } from '../engine/units';
+import {
+  formatDistanceString,
+  METERS_PER_AU,
+  METERS_PER_KM,
+  METERS_PER_LY,
+  METERS_PER_PC,
+} from '../engine/units';
 import type { Target } from '../nav/targets';
 import { formatDec, formatRa } from './coords';
 import { positionAt } from './kepler';
 import { assumedDistance, typeName, type DistanceEstimate, type SesameResult } from './sesame';
+import { stellarRadius, temperatureFromSpectralType } from '../layers/closeup/starPhysics';
 
 const _p: [number, number, number] = [0, 0, 0];
 
@@ -109,14 +116,31 @@ export function skyTarget(r: SesameResult, query: string, dist: DistanceEstimate
   if (r.id !== name) aka.unshift(r.id);
   if (aka.length) facts['Also known as'] = [...new Set(aka)].slice(0, 6).join(', ');
   facts.Source = `${r.resolver} via CDS Sesame`;
+  // Stars with a distance: radius from luminosity and spectral type, for the 3D close-up.
+  let star: { teff: number } | undefined;
+  let starRadius = 0;
+  if (r.category === 'star' && known) {
+    const teff = temperatureFromSpectralType(r.spType) ?? 5_800;
+    const absMag = r.vmag !== undefined ? r.vmag - 5 * Math.log10(meters / METERS_PER_PC / 10) : 4.8;
+    starRadius = stellarRadius(absMag, teff);
+    star = { teff };
+    facts['Temperature (est.)'] = `${Math.round(teff / 50) * 50} K`;
+    facts['Radius (est.)'] = `${(starRadius / 6.957e8).toFixed(starRadius < 7e9 ? 2 : 0)} × Sun`;
+  }
   const size =
     r.category === 'galaxy' || r.category === 'galaxy-group' || r.category === 'quasar'
       ? 60_000 * METERS_PER_LY
       : r.category === 'nebula' || r.category === 'cluster'
         ? 30 * METERS_PER_LY
-        : 0.01 * METERS_PER_LY;
+        : star
+          ? starRadius * 2
+          : 0.01 * METERS_PER_LY;
   // Unknown distance: stop well short of the assumed point, looking along the line of sight.
-  const viewDistance = known ? Math.min(size * 1.6, meters * 0.5) : meters * 0.25;
+  const viewDistance = !known
+    ? meters * 0.25
+    : star
+      ? Math.max(starRadius * 40, 0.05 * METERS_PER_AU)
+      : Math.min(size * 1.6, meters * 0.5);
   return {
     id: slugId('sky', name),
     kind: 'sky',
@@ -131,6 +155,7 @@ export function skyTarget(r: SesameResult, query: string, dist: DistanceEstimate
     arrivalDirection: dir,
     distanceKnown: known,
     distanceFromEarth: () => meters,
+    star,
     facts,
     note: known
       ? dist.method === 'parallax'

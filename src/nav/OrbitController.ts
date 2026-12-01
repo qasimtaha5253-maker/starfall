@@ -3,7 +3,7 @@ import type { BodyState } from '../engine/Universe';
 import { smoothstep } from '../engine/lod';
 import { METERS_PER_MLY } from '../engine/units';
 import type { DragButton, GestureHandler } from './InputManager';
-import type { NavWorld } from './NavWorld';
+import type { DeepFocus, NavWorld } from './NavWorld';
 
 /** Minimum eye height above any surface (m). */
 export const MIN_ALTITUDE = 1.7;
@@ -31,8 +31,10 @@ const WHEEL_GESTURE_GAP_MS = 260;
  * body's own frame so they turn with it.
  */
 interface ZoomPivot {
-  kind: 'surface' | 'free';
+  kind: 'surface' | 'free' | 'target';
   body: BodyState | null;
+  /** Deep-sky object to approach (target pivots). */
+  deep?: DeepFocus;
   /** Body-fixed offset from the body centre (surface pivots). */
   local: Vector3;
   /** Anchor-frame direction (free pivots: zooming into empty space). */
@@ -294,10 +296,30 @@ export class OrbitController implements GestureHandler {
     const focus = world.focusBody();
     if (z > 0) {
       this.pivot ??= this.choosePivot(x, y);
+      // A free glide that reaches a selected star or galaxy locks onto it.
+      if (this.pivot.kind === 'free') this.pivot = this.deepPivot(this.pivot.dir, x, y) ?? this.pivot;
       const p = this.pivot;
+      if (p.kind === 'target' && p.deep) {
+        // Deep-sky object: approach its centre, stop at its own distance
+        // (a few radii from a star, a galaxy filling the view).
+        const target = cam.helioToAnchor(p.deep.position(_v3), _v3);
+        const toT = target.sub(cam.position);
+        const dist = toT.length();
+        if (dist <= 0) return;
+        const dir = toT.divideScalar(dist);
+        if (p.steer) this.steerToward(dir, z);
+        const next = Math.max(dist * Math.exp(-z), Math.min(p.deep.minDist, dist));
+        cam.position.addScaledVector(dir, dist - next);
+        return;
+      }
       if (p.kind === 'free' || !p.body) {
-        // Empty space: glide along the pointer direction, scaled by the distance to the nearest body.
-        const s = Math.max(Math.min(nearest.altitude, focus.altitude), MIN_ALTITUDE);
+        // Empty space: glide along the pointer direction, scaled by the distance
+        // to the nearest body (or the deep-sky focus, so it is never overshot).
+        const deep = world.deepFocus();
+        const s = Math.max(
+          Math.min(nearest.altitude, focus.altitude, deep ? deep.distance * 0.5 : Infinity),
+          MIN_ALTITUDE,
+        );
         cam.position.addScaledVector(p.dir, s * (1 - Math.exp(-z)));
         return;
       }
@@ -310,6 +332,16 @@ export class OrbitController implements GestureHandler {
       const minDist = minAltitudeFor(p.body) * 1.5;
       const next = Math.max(dist * Math.exp(-z), Math.min(minDist, dist));
       cam.position.addScaledVector(dir, dist - next);
+      return;
+    }
+    // Zoom out from a dominant deep-sky object: straight back from its centre.
+    const deep = world.deepFocus();
+    if (deep) {
+      this.zoomFocus = null;
+      this.zoomOrigin = null;
+      _v.copy(cam.position).sub(deep.centre);
+      const len = _v.length();
+      if (len > 0) cam.position.copy(deep.centre).addScaledVector(_v.divideScalar(len), len * Math.exp(-z));
       return;
     }
     // Zoom out: radial rise from the zoom-focus (or dominant) body's centre.
@@ -352,6 +384,9 @@ export class OrbitController implements GestureHandler {
     const cam = world.camera;
     const dir = world.rayFromScreen(x, y);
     const hit = world.pick(cam.position, dir);
+    // A selected star / galaxy near the pointer that dominates the view.
+    const deep = this.deepPivot(dir, x, y);
+    if (deep && (!hit || hit.distance > world.deepFocus()!.distance)) return deep;
     const centred =
       Math.hypot(x - world.width / 2, y - world.height / 2) < Math.min(world.width, world.height) * 0.12;
     const surface = (body: BodyState, point: Vector3, steer: boolean): ZoomPivot => {
@@ -379,6 +414,32 @@ export class OrbitController implements GestureHandler {
       if (h) return surface(h.body, h.point, true);
     }
     return { kind: 'free', body: null, local: new Vector3(), dir, steer: false };
+  }
+
+  /**
+   * Target pivot for the deep-sky focus when it dominates the view and lies
+   * near the pointer (within its own disc, or a generous radius around it).
+   */
+  private deepPivot(dir: Vector3, x: number, y: number): ZoomPivot | null {
+    const world = this.world;
+    const deep = world.deepFocus();
+    if (!deep) return null;
+    const scr = world.projectToScreen(deep.centre);
+    if (!scr) return null;
+    const ppr = world.height / 2 / Math.tan(((world.camera.fovY / 2) * Math.PI) / 180);
+    const angR = Math.atan(deep.focus.radius / Math.max(deep.distance, 1e-9));
+    const tol = Math.max(Math.min(world.width, world.height) * 0.3, angR * ppr * 1.2);
+    if (Math.hypot(scr.x - x, scr.y - y) > tol) return null;
+    const toT = _v2.copy(deep.centre).sub(world.camera.position).normalize();
+    const off = toT.angleTo(dir);
+    return {
+      kind: 'target',
+      body: null,
+      deep: deep.focus,
+      local: new Vector3(),
+      dir,
+      steer: off > Math.min(angR * 0.5, 0.02),
+    };
   }
 
   /** Anchor-frame position of a surface pivot now (it turns with its body). */
@@ -432,7 +493,8 @@ export class OrbitController implements GestureHandler {
   /** Rotates the camera around the nearest body's centre (empty-space drag). */
   orbit(yaw: number, pitch: number): void {
     const cam = this.world.camera;
-    const centre = this.world.focusBody().centre;
+    // Around the selected star / galaxy when it dominates, else the dominant body.
+    const centre = this.world.deepFocus()?.centre ?? this.world.focusBody().centre;
     if (yaw !== 0) this.rotateCameraAbout(centre, cam.up(_axis), yaw);
     if (pitch !== 0) this.rotateCameraAbout(centre, cam.right(_axis), pitch);
   }

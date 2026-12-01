@@ -35,6 +35,7 @@ const IDENTITY = new Matrix3();
 const _m = new Matrix3();
 const _q = new Quaternion();
 const _v = new Vector3();
+const _mInv = new Matrix3();
 const _t = new Vector3();
 const _rel = new Vector3();
 
@@ -69,6 +70,11 @@ export class UniverseCamera {
   private readonly anchorOrigin = new Vector3();
 
   /** Rotation anchor axes → ecliptic. */
+  /** Heliocentric ecliptic point (m) → the current anchor frame (call after updateDerived). */
+  helioToAnchor(p: Vector3, out = new Vector3()): Vector3 {
+    return out.copy(p).sub(this.anchorOrigin).applyMatrix3(_mInv.copy(this.anchorRot).transpose());
+  }
+
   anchorRotation(universe: Universe, anchor: Anchor = this.anchor, out = new Matrix3()): Matrix3 {
     return out.copy(anchor.rotating ? universe.get(anchor.body).rotation : IDENTITY);
   }

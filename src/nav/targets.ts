@@ -12,6 +12,11 @@ import {
 } from '../engine/frames';
 import { METERS_PER_AU, METERS_PER_LY, METERS_PER_MLY } from '../engine/units';
 import { slugify } from '../state/deeplink';
+import {
+  stellarRadius,
+  temperatureFromColor,
+  temperatureFromSpectralType,
+} from '../layers/closeup/starPhysics';
 
 export type TargetKind = 'body' | 'star' | 'galaxy' | 'object' | 'place' | 'smallbody' | 'sky';
 
@@ -71,6 +76,8 @@ export interface Target {
   note?: string;
   /** Search text that found it (used as a Wikipedia title fallback). */
   query?: string;
+  /** Stars: effective temperature and catalogue index, for the 3D close-up. */
+  star?: { teff: number; catalogIndex?: number };
 }
 
 const BODY_TYPES: Record<string, string> = {
@@ -211,9 +218,12 @@ export class TargetRegistry {
     const pos = galacticLyToEclipticMeters(gal);
     const distLy = gal.distanceTo(SUN_GALACTIC_LY);
     const absMag = cat.absMag[i];
-    // Rough radius from luminosity class is unknown; use ~luminosity-scaled guess for framing.
     const lum = Math.pow(10, -0.4 * (absMag - 4.83));
-    const radius = 6.957e8 * Math.max(0.1, Math.min(1000, Math.sqrt(lum)));
+    // Radius from luminosity and temperature (spectral type when named, else the catalogue colour).
+    const teff =
+      temperatureFromSpectralType(named?.s) ??
+      temperatureFromColor(cat.colors[i * 3], cat.colors[i * 3 + 1], cat.colors[i * 3 + 2]);
+    const radius = stellarRadius(absMag, teff);
     return {
       id: `star:${i}`,
       kind: 'star',
@@ -222,15 +232,19 @@ export class TargetRegistry {
       wiki: named ? starWiki(named) : undefined,
       position: (out = new Vector3()) => out.copy(pos),
       radius,
-      viewDistance: Math.max(radius * 400, 2 * METERS_PER_AU),
+      // Close enough that the star shows as a disc (~1.5° across), not a point.
+      viewDistance: Math.max(radius * 40, 0.05 * METERS_PER_AU),
       anchorBody: 'sun',
+      star: { teff, catalogIndex: i },
       distanceFromEarth: () => distLy * METERS_PER_LY,
       facts: {
         ...(named?.d ? { Designation: named.d } : {}),
         ...(named?.s ? { 'Spectral type': named.s } : {}),
         'Absolute magnitude': absMag.toFixed(2),
         ...(named ? { 'Apparent magnitude': named.m.toFixed(2) } : {}),
-        Luminosity: `${lum < 10 ? lum.toFixed(2) : Math.round(lum).toLocaleString('en-US')} × Sun`,
+        Luminosity: `${lum < 10 ? lum.toFixed(2) : Math.round(lum).toLocaleString('en-US')} × Sun (visual)`,
+        'Temperature (est.)': `${Math.round(teff / 50) * 50} K`,
+        'Radius (est.)': `${(radius / 6.957e8).toFixed(radius < 7e9 ? 2 : 0)} × Sun`,
       },
     };
   }
