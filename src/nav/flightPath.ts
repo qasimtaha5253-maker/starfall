@@ -31,8 +31,10 @@ export const DEFAULT_RHO = 1.42;
 export function vanWijkPath(u1: number, w0: number, w1: number, rho = DEFAULT_RHO): VanWijkPath {
   const r2 = rho * rho;
   const r4 = r2 * r2;
-  // Degenerate case: pure zoom (no pan).
-  if (u1 < 1e-9 * Math.max(w0, w1)) {
+  // Pure zoom when the pan is negligible against the zoom: the general form
+  // cancels huge cosh/sinh terms and loses all precision at cosmic ratios
+  // (e.g. Earth → the whole observable universe).
+  if (u1 < 1e-6 * Math.max(w0, w1)) {
     const k = w1 < w0 ? -1 : 1;
     const S = Math.abs(Math.log(w1 / w0)) / rho;
     return {

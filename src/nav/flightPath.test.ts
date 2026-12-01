@@ -61,3 +61,24 @@ describe('van Wijk & Nuij path', () => {
     expect(smootherstep(0.5)).toBeCloseTo(0.5, 12);
   });
 });
+
+describe('cosmic-scale flights', () => {
+  it('stays finite and monotonic from Earth orbit to the whole observable universe', () => {
+    const AU = 1.496e11;
+    const w0 = 7.3e7;
+    const w1 = 5e9 * 9.4607e15; // 5 Gly
+    const p = vanWijkPath(AU, w0, w1);
+    let prev = p.w(0);
+    for (let i = 1; i <= 100; i++) {
+      const s = (p.S * i) / 100;
+      const w = p.w(s);
+      const u = p.u(s);
+      expect(Number.isFinite(w) && Number.isFinite(u)).toBe(true);
+      expect(w).toBeGreaterThanOrEqual(prev * 0.999999);
+      expect(u).toBeGreaterThanOrEqual(-1);
+      expect(u).toBeLessThanOrEqual(AU * 1.000001);
+      prev = w;
+    }
+    expect(p.w(p.S) / w1).toBeCloseTo(1, 6);
+  });
+});

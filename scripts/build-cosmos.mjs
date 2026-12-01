@@ -103,7 +103,13 @@ export function packGalaxies(fields, rows, get = (r, i) => r[i]) {
     /^(cz|v|vel|velocity|v_?helio|vhelio|radial_velocity|helio_velocity|cz_helio)$/i,
   );
   const iZ = pickField(fields, /^(z|redshift|zsp|z_?helio)$/i);
-  const iK = pickField(fields, /^(k_?c_?mag|kcmag|k_mag|kmag|ks_?mag|mag_?k|k_?tc|k)$/i);
+  const iK = pickField(
+    fields,
+    /^(k_?c_?mag|kcmag|k_mag|kmag|ks_?mag|mag_?k|k_?tc|k)$/i,
+    /^ks?_?(c|tc|tot|iso|ext|20)?_?mag/i,
+    /^k.*mag/i,
+    /mag.*_ks?$/i,
+  );
   if (iRa < 0 || iDec < 0 || (iCz < 0 && iZ < 0)) {
     throw new Error(`unexpected columns: ${fields.join(', ')}`);
   }
@@ -228,8 +234,9 @@ export function mollweideToEquirect(px, w, h, ch, ellipse, outW, outH) {
     for (let i = 0; i < outW; i++) {
       const l = (((i + 0.5) / outW) * 360 - 180) * DEG;
       const xN = (l * cosT) / Math.PI; // x / (2√2), x = (2√2/π) λ cos θ
-      const sx = Math.min(w - 1.001, Math.max(0, ellipse.cx - xN * ellipse.a));
-      const sy = Math.min(h - 1.001, Math.max(0, ellipse.cy - yN * ellipse.b));
+      // Sample a hair inside the ellipse: its tips (the poles) blend into the background.
+      const sx = Math.min(w - 1.001, Math.max(0, ellipse.cx - xN * (ellipse.a - 1.5)));
+      const sy = Math.min(h - 1.001, Math.max(0, ellipse.cy - yN * (ellipse.b - 1.5)));
       const x0 = Math.floor(sx);
       const y0 = Math.floor(sy);
       const fx = sx - x0;
@@ -272,7 +279,7 @@ async function build2mrs() {
     try {
       const { fields, rows } = parseTdat(gunzipSync(await readFile(tdat)).toString('utf8'));
       const packed = packGalaxies(fields, rows);
-      if (packed.length / 4 > 30_000) return { packed, source: 'HEASARC TWOMASSRSC' };
+      if (packed.length / 4 > 30_000) return { packed, source: 'HEASARC TWOMASSRSC', fields };
       warn(`2MRS (HEASARC): only ${packed.length / 4} galaxies parsed`);
     } catch (e) {
       warn(`2MRS (HEASARC): ${e.message}`);
@@ -284,7 +291,8 @@ async function build2mrs() {
       const [t] = parseVizierTsv(await readFile(tsv, 'utf8')).filter((x) => x.rows.length > 1000);
       if (!t) throw new Error('no table in response');
       const packed = packGalaxies(t.columns, t.rows, (r, i) => r[t.columns[i]]);
-      if (packed.length / 4 > 30_000) return { packed, source: 'CDS VizieR J/ApJS/199/26' };
+      if (packed.length / 4 > 30_000)
+        return { packed, source: 'CDS VizieR J/ApJS/199/26', fields: t.columns };
       warn(`2MRS (VizieR): only ${packed.length / 4} galaxies parsed`);
     } catch (e) {
       warn(`2MRS (VizieR): ${e.message}`);
@@ -339,7 +347,14 @@ export async function buildCosmos() {
   const twoMrs = await build2mrs();
   if (twoMrs) {
     await writeOut('data/cosmos-2mrs.bin', Buffer.from(twoMrs.packed.buffer));
-    result.twoMrs = { count: twoMrs.packed.length / 4, source: twoMrs.source };
+    let bright = 0;
+    for (let i = 3; i < twoMrs.packed.length; i += 4) if (twoMrs.packed[i] !== 0) bright++;
+    result.twoMrs = {
+      count: twoMrs.packed.length / 4,
+      source: twoMrs.source,
+      withLuminosity: bright,
+      fields: twoMrs.fields,
+    };
     log('2MRS', result.twoMrs.count, 'galaxies from', twoMrs.source);
   } else warn('2MRS unavailable: the nearby universe uses the procedural cosmic web');
   const sdss = await buildSdss();

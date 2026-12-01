@@ -463,5 +463,12 @@ src/
     sphere centred on us, which parts are real and which illustrative).
   - HUD distances switch to Gly beyond 1 billion light-years, marked
     "comoving".
+  - Verified on production: 43,431 2MRS galaxies (HEASARC), 71,236 SDSS DR18
+    galaxies (median 4.2 Gly, BOSS), Planck map reprojected. Follow-up: survey
+    galaxies use a gentler (linear) falloff while inside the survey, the CMB
+    reprojection samples just inside the ellipse (no white poles), 2MRS
+    K-band luminosities are matched more leniently (the manifest records the
+    catalogue's fields), and cosmic-scale flights use a pure-zoom path (the
+    van Wijk form lost precision at Earth → 5 Gly ratios).
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).
