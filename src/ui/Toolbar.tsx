@@ -1,10 +1,16 @@
 import { useStore, type Overlays } from '../state/store';
 import { shareCurrentView } from './InfoPanel';
 
-const OVERLAY_ITEMS: { key: keyof Overlays; label: string; hint: string }[] = [
+const OVERLAY_ITEMS: { key: keyof Overlays; label: string; hint: string; section?: string }[] = [
   { key: 'borders', label: 'Borders', hint: 'Countries, coastlines, provinces' },
   { key: 'cities', label: 'Cities & places', hint: 'Cities, towns, neighbourhoods' },
   { key: 'streets', label: 'Street names', hint: 'OpenStreetMap, near the ground' },
+  {
+    key: 'realisticLighting',
+    label: 'Realistic lighting',
+    hint: 'True darkness at night (off: readable night, auto-exposure)',
+    section: 'Display',
+  },
 ];
 
 /** Earth layer menu: toggles for borders / cities / streets. */
@@ -13,7 +19,12 @@ function LayersMenu() {
   const setOverlay = useStore((s) => s.setOverlay);
   return (
     <div className="layers-menu glass" role="menu" aria-label="Map layers">
-      {OVERLAY_ITEMS.map((o) => (
+      {OVERLAY_ITEMS.map((o) => [
+        o.section ? (
+          <div key={`${o.key}-section`} className="layers-section mono">
+            {o.section}
+          </div>
+        ) : null,
         <label key={o.key} className="layers-item" role="menuitemcheckbox" aria-checked={overlays[o.key]}>
           <input
             type="checkbox"
@@ -24,8 +35,8 @@ function LayersMenu() {
             <span className="layers-name">{o.label}</span>
             <span className="layers-hint">{o.hint}</span>
           </span>
-        </label>
-      ))}
+        </label>,
+      ])}
     </div>
   );
 }
