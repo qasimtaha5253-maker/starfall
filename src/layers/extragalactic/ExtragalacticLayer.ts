@@ -16,6 +16,64 @@ import { apparentMagnitude, pointSpriteForMagnitude } from '../../engine/photome
 import { METERS_PER_MLY } from '../../engine/units';
 import { LOGDEPTH_FRAG, LOGDEPTH_FRAG_PARS, LOGDEPTH_VERT, LOGDEPTH_VERT_PARS } from '../shared/glsl';
 import { PointSprites } from '../shared/PointSprites';
+import { generateGalaxyParticles } from '../closeup/galaxyParticles';
+import {
+  BufferAttribute,
+  BufferGeometry as ParticleGeometry,
+  Points,
+  ShaderMaterial as ParticleMaterial,
+} from 'three';
+
+/** Close-up particle galaxy: size-attenuated additive points, sub-pixel points fade by flux. */
+function particleMaterial(): ParticleMaterial {
+  return new ParticleMaterial({
+    uniforms: {
+      uScale: { value: 1 },
+      uPpr: { value: 1000 },
+      uPixelRatio: { value: 1 },
+      uAlpha: { value: 0 },
+      uBright: { value: 0.35 },
+    },
+    vertexShader: /* glsl */ `
+      ${LOGDEPTH_VERT_PARS}
+      attribute vec3 aColor;
+      attribute float aSize;
+      uniform float uScale;
+      uniform float uPpr;
+      uniform float uPixelRatio;
+      uniform float uAlpha;
+      uniform float uBright;
+      varying vec3 vColor;
+      varying float vA;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float px = 2.0 * aSize * uScale / max(-mv.z, 1e-12) * uPpr;
+        float s = clamp(px, 0.0, 7.0);
+        vA = uAlpha * (s < 1.0 ? s * s : 1.0);
+        gl_PointSize = vA > 0.001 ? max(s, 1.0) * uPixelRatio : 0.0;
+        vColor = aColor * uBright;
+        ${LOGDEPTH_VERT}
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      ${LOGDEPTH_FRAG_PARS}
+      varying vec3 vColor;
+      varying float vA;
+      void main() {
+        ${LOGDEPTH_FRAG}
+        vec2 d = gl_PointCoord - 0.5;
+        float f = exp(-dot(d, d) * 14.0);
+        if (f * vA < 0.003) discard;
+        gl_FragColor = vec4(vColor * f * vA, 1.0);
+      }
+    `,
+    blending: AdditiveBlending,
+    depthWrite: false,
+    depthTest: false,
+    transparent: true,
+  });
+}
 
 /** A galaxy from public/data/galaxies.json. */
 export interface GalaxyRecord {
@@ -122,6 +180,11 @@ export class ExtragalacticLayer extends Layer {
   apparentMag: Float32Array = new Float32Array(0);
   /** Visibility of the Milky Way impostor (far views). */
   milkyWayImpostor = 0;
+  /** Galaxy shown as a particle close-up (−1 = none) and its 0..1 weight. */
+  closeupIndex = -1;
+  closeupWeight = 0;
+  private closeup: Points | null = null;
+  private readonly closeupMat = particleMaterial();
 
   constructor() {
     super();
@@ -250,6 +313,29 @@ export class ExtragalacticLayer extends Layer {
     return this.galaxies.length - 1;
   }
 
+  /** Builds (or drops) the particle model for the galaxy being approached. */
+  private setCloseup(index: number, tier: string): void {
+    if (index === this.closeupIndex) return;
+    this.closeupIndex = index;
+    if (this.closeup) {
+      this.scene.remove(this.closeup);
+      this.closeup.geometry.dispose();
+      this.closeup = null;
+    }
+    if (index < 0) return;
+    const g = this.galaxies[index];
+    const count = tier === 'high' ? 60_000 : tier === 'medium' ? 35_000 : 16_000;
+    const p = generateGalaxyParticles(g.type, count, index + 1);
+    const geom = new ParticleGeometry();
+    geom.setAttribute('position', new BufferAttribute(p.positions, 3));
+    geom.setAttribute('aColor', new BufferAttribute(p.colors, 3));
+    geom.setAttribute('aSize', new BufferAttribute(p.sizes, 1));
+    this.closeup = new Points(geom, this.closeupMat);
+    this.closeup.frustumCulled = false;
+    this.closeup.renderOrder = 5;
+    this.scene.add(this.closeup);
+  }
+
   update(ctx: FrameContext): void {
     const cam = ctx.camera.extragalactic;
     const sky = 1 - ctx.skyBrightness;
@@ -257,6 +343,30 @@ export class ExtragalacticLayer extends Layer {
     if (!this.active || !this.mesh || !this.sprites) return;
     const fade = this.mesh.geometry.getAttribute('aFade') as InstancedBufferAttribute;
     const dGcMly = cam.length();
+    // The galaxy we are closest to (in units of its diameter) gets a particle close-up.
+    let best = -1;
+    let bestRatio = 3;
+    for (let i = 0; i < this.galaxies.length; i++) {
+      const g = this.galaxies[i];
+      if (g.self) continue;
+      const d = _p.copy(g.position!).sub(cam).length();
+      // Only once we are visiting it (nearer to it than to home): Milky Way
+      // satellites such as the Sagittarius Dwarf would otherwise get a close-up from Earth.
+      if (d > dGcMly) continue;
+      const ratio = d / (g.diamKly / 1000);
+      if (ratio < bestRatio) {
+        bestRatio = ratio;
+        best = i;
+      }
+    }
+    this.setCloseup(best, ctx.quality.tier);
+    // Particles take over as the galaxy fills the view (the shorter screen side,
+    // so portrait phones hand off at the same apparent size as desktops).
+    if (best >= 0) {
+      const halfView = Math.atan(Math.tan(((ctx.fovY / 2) * Math.PI) / 180) * Math.min(1, ctx.aspect));
+      const angR = Math.atan(1 / (2 * Math.max(bestRatio, 1e-6)));
+      this.closeupWeight = smoothstep(0.35, 0.9, Math.tan(angR) / Math.tan(halfView));
+    } else this.closeupWeight = 0;
     for (let i = 0; i < this.galaxies.length; i++) {
       const g = this.galaxies[i];
       _p.copy(g.position!).sub(cam);
@@ -267,6 +377,13 @@ export class ExtragalacticLayer extends Layer {
       const mag = apparentMagnitude(g.mv, dist * METERS_PER_MLY);
       this.apparentMag[i] = mag;
       let impostor = smoothstep(1.5, 5, rPx) * smoothstep(diam * 0.25, diam * 0.9, dist);
+      if (i === this.closeupIndex) {
+        // Close up the particles take over; the impostor stays as diffuse light until we are inside.
+        impostor =
+          smoothstep(1.5, 5, rPx) *
+          (1 - 0.6 * this.closeupWeight) *
+          smoothstep(diam * 0.05, diam * 0.35, dist);
+      }
       let point = 1 - smoothstep(3, 9, rPx);
       if (g.self) {
         // The Milky Way's own impostor only from far away (the particle model covers nearer views).
@@ -293,6 +410,19 @@ export class ExtragalacticLayer extends Layer {
         sprite.size,
         sprite.alpha * point * sky,
       );
+    }
+    if (this.closeup && this.closeupIndex >= 0) {
+      const g = this.galaxies[this.closeupIndex];
+      this.closeup.position.copy(g.position!).sub(cam);
+      this.closeup.quaternion.copy(g.quaternion!);
+      const diam = g.diamKly / 1000;
+      this.closeup.scale.setScalar(diam);
+      const u = this.closeupMat.uniforms;
+      u.uScale.value = diam;
+      u.uPpr.value = ctx.pixelsPerRadian / ctx.pixelRatio;
+      u.uPixelRatio.value = ctx.pixelRatio;
+      u.uAlpha.value = this.closeupWeight * sky;
+      this.closeup.visible = this.closeupWeight > 0.002;
     }
     fade.needsUpdate = true;
     this.mesh.instanceMatrix.needsUpdate = true;

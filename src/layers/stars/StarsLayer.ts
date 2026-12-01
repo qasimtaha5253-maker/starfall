@@ -42,6 +42,11 @@ export class StarsLayer extends Layer {
   /** Number of stars loaded. */
   count = 0;
 
+  /** Hides one catalogue star (its close-up is drawn in 3D instead); −1 shows all. */
+  setHiddenStar(index: number): void {
+    this.material.uniforms.uHideIndex.value = index;
+  }
+
   constructor() {
     super();
     this.material = new ShaderMaterial({
@@ -52,6 +57,8 @@ export class StarsLayer extends Layer {
         uFade: { value: 1 },
         /** The Sun's star point fades in beyond this distance (ly); closer, the Solar layer draws it. */
         uSunCut: { value: 0.015 },
+        /** Catalogue index whose point is hidden (drawn as a 3D star by the close-up layer), −1 = none. */
+        uHideIndex: { value: -1 },
       },
       vertexShader: /* glsl */ `
         ${LOGDEPTH_VERT_PARS}
@@ -64,6 +71,7 @@ export class StarsLayer extends Layer {
         uniform float uMinSize;
         uniform float uFade;
         uniform float uSunCut;
+        uniform float uHideIndex;
         varying vec3 vColor;
         varying float vAlpha;
         void main() {
@@ -74,7 +82,7 @@ export class StarsLayer extends Layer {
           float mag = aAbsMag + 5.0 * log(dPc) / log(10.0) - 5.0;
           vec3 s = pointSpriteForMagnitude(mag, uLimitMag, uMinSize);
           float sunCut = mod(aFlags, 2.0) > 0.5 ? smoothstep(uSunCut * 0.5, uSunCut, dLy) : 1.0;
-          vAlpha = s.y * uFade * sunCut;
+          vAlpha = s.y * uFade * sunCut * (abs(float(gl_VertexID) - uHideIndex) < 0.5 ? 0.0 : 1.0);
           gl_PointSize = vAlpha > 0.003 ? s.x * uPixelRatio : 0.0;
           vColor = aColor * s.z;
           ${LOGDEPTH_VERT}

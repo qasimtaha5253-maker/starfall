@@ -371,5 +371,31 @@ src/
   of the view (sun elevation below the camera, or the unlit fraction of the
   visible disc from orbit), max 2×, none in deep space. "Realistic lighting"
   (layer menu → Display) restores true darkness and fixed exposure.
+- **Deep-sky close-ups.** Searched stars and galaxies no longer vanish when
+  zoomed into. Causes: deep-space zoom steps scaled with the distance to the
+  Sun (hundreds of light-years per step near Betelgeuse), galaxy impostors
+  faded out up close with nothing to replace them, and the float32 star
+  catalogue is too coarse to render a disc.
+  - Stars: radius from absolute magnitude + bolometric correction (Torres 2010)
+    and temperature (spectral type, else the catalogue colour); a `closeup`
+    layer draws the photosphere in float64 camera-relative space at its real
+    radius — blackbody colour, limb darkening, granulation, corona glow and
+    bloom — once the disc is resolved, and the catalogue point steps aside.
+    Sesame-only stars with a parallax get the same treatment.
+  - Galaxies: when visited (nearer to them than to the Milky Way's centre), a
+    procedural particle model (spiral / barred / lenticular / elliptical /
+    irregular, 16–60 k particles by quality tier) takes over from the impostor
+    as the galaxy fills the view.
+  - Navigation: the selected deep-sky object (or the galaxy being visited)
+    becomes the zoom target when it is closer than any Solar-System surface:
+    zoom-in heads for it and stops three radii above a star's surface or when
+    a galaxy fills the view; zoom-out backs straight away from it; drag orbits
+    around it; free glides elsewhere move at most half the distance to it.
+  - Labels behind a close-up star's disc are hidden. On phones the info sheet
+    starts compact (name, distances, actions; "More" for the rest) so the
+    centred object stays visible.
+  - Regression tests: `src/nav/deepZoom.test.ts` (star and galaxy stops,
+    zoom-out, off-centre zoom, step size); verified in headless Chromium with
+    Betelgeuse, Sirius, Andromeda, NGC 1300 and TRAPPIST-1 (Sesame-only).
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).

@@ -64,6 +64,9 @@ export function InfoPanel() {
   const dist = useLiveDistances(target);
   const [loaded, setLoaded] = useState<{ title: string; summary: WikiSummary } | null>(null);
   const wiki = loaded && target?.wiki === loaded.title ? loaded.summary : null;
+  // Phones: the sheet starts compact so the object centred on screen stays visible.
+  const [expandedFor, setExpandedFor] = useState<string | null>(null);
+  const expanded = expandedFor !== null && expandedFor === selection;
 
   useEffect(() => {
     const title = target?.wiki;
@@ -82,15 +85,27 @@ export function InfoPanel() {
   const close = () => getEngine().select(null);
 
   return (
-    <aside className="info-panel glass" aria-label={`${target.name} information`}>
+    <aside
+      className={`info-panel glass${expanded ? '' : ' compact'}`}
+      aria-label={`${target.name} information`}
+    >
       <header className="info-head">
         <div>
           <div className="info-type mono">{target.type}</div>
           <h2 className="info-name">{target.name}</h2>
         </div>
-        <button className="icon-button" aria-label="Close" onClick={close}>
-          ×
-        </button>
+        <div className="info-head-buttons">
+          <button
+            className="button info-more"
+            aria-expanded={expanded}
+            onClick={() => setExpandedFor(expanded ? null : selection)}
+          >
+            {expanded ? 'Less' : 'More'}
+          </button>
+          <button className="icon-button" aria-label="Close" onClick={close}>
+            ×
+          </button>
+        </div>
       </header>
       <div className="info-body">
         {dist && (

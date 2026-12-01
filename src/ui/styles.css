@@ -672,6 +672,19 @@ button {
   }
 }
 
+.info-head-buttons {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+/* Only phones collapse the sheet. */
+.info-more {
+  display: none;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
 .info-head {
   display: flex;
   justify-content: space-between;
@@ -1302,6 +1315,19 @@ button {
   .info-panel {
     bottom: calc(env(safe-area-inset-bottom) + 84px);
     max-height: 46vh;
+  }
+
+  /* Compact sheet: name, distances and actions; "More" shows the rest. */
+  .info-more {
+    display: inline-flex;
+  }
+
+  .info-panel.compact .info-body > :not(.info-stats) {
+    display: none;
+  }
+
+  .info-panel.compact ~ .sv-button {
+    bottom: calc(env(safe-area-inset-bottom) + 84px + 220px);
   }
 
   /* The info panel covers the lower screen: lift the walker above it. */

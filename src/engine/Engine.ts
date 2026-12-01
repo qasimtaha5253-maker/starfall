@@ -1,5 +1,4 @@
-import type { Matrix3 } from 'three';
-import { NoToneMapping, SRGBColorSpace, Vector3, WebGLRenderer } from 'three';
+import { Matrix3, NoToneMapping, SRGBColorSpace, Vector3, WebGLRenderer } from 'three';
 import { useStore } from '../state/store';
 import { UniverseCamera } from './camera';
 import type { FrameContext } from './FrameContext';
@@ -21,7 +20,8 @@ import { setTileNightFloor } from '../layers/earth/EarthTiles';
 import { EarthLabels } from '../layers/earth/EarthLabels';
 import { decodeEarthLines, type EarthLabels as EarthLabelData } from '../data/earthData';
 import { InputManager } from '../nav/InputManager';
-import { NavWorld } from '../nav/NavWorld';
+import { NavWorld, type DeepFocus } from '../nav/NavWorld';
+import { CloseupLayer, type StarFocus } from '../layers/closeup/CloseupLayer';
 import { OrbitController } from '../nav/OrbitController';
 import { FlyTo } from '../nav/FlyTo';
 import { FreeFlight } from '../nav/FreeFlight';
@@ -43,6 +43,7 @@ import { slugify, type ViewState } from '../state/deeplink';
 import { placeFraming, type PlaceKind } from '../search/placeFraming';
 import { StreetViewMode } from '../streetview/StreetViewMode';
 
+const IDENTITY3 = new Matrix3();
 const TELEMETRY_INTERVAL = 0.1; // s
 const _labelDir = new Vector3();
 const _skyRel = new Vector3();
@@ -110,6 +111,8 @@ export class Engine {
   readonly streetView: StreetViewMode;
   readonly solarLayer: SolarSystemLayer;
   readonly starsLayer: StarsLayer;
+  /** 3D close-up of the selected (or approached) star. */
+  readonly closeupLayer: CloseupLayer;
   readonly extragalacticLayer: ExtragalacticLayer;
   readonly galaxyLayer: GalaxyLayer;
 
@@ -121,6 +124,11 @@ export class Engine {
   private readonly markers = new Map<string, LabelKind>();
   private groundProbeTimer = 0;
   private lastRealistic: boolean | null = null;
+  /** Resolved targets used for close-ups and deep-sky navigation, by id. */
+  private readonly focusCache = new Map<
+    string,
+    { target: Target | null; deep: DeepFocus | null; star: StarFocus | null }
+  >();
   readonly labels: LabelOverlay;
   private readonly labelCandidates: LabelCandidate[] = [];
   private readonly labelPool: LabelCandidate[] = [];
@@ -175,6 +183,7 @@ export class Engine {
       this.quality.tier === 'high' ? 2048 : this.quality.tier === 'medium' ? 1024 : 512,
     );
     this.starsLayer = new StarsLayer();
+    this.closeupLayer = new CloseupLayer();
     this.solarLayer = new SolarSystemLayer(
       this.universe,
       this.quality.sphereSegments,
@@ -197,6 +206,7 @@ export class Engine {
 
     // Navigation
     this.nav = new NavWorld(this.universe, this.camera);
+    this.nav.deepFocusProvider = () => this.deepFocus();
     this.orbit = new OrbitController(this.nav);
     this.input = new InputManager(canvas);
     this.input.handler = this.orbit;
@@ -279,6 +289,7 @@ export class Engine {
       this.extragalacticLayer,
       this.galaxyLayer,
       this.starsLayer,
+      this.closeupLayer,
       this.solarLayer,
       this.earthLayer,
       this.earthOverlay,
@@ -562,7 +573,12 @@ export class Engine {
     const overlays = useStore.getState().overlays;
     this.earthOverlay.showBorders = overlays.borders;
     this.applyLighting(overlays.realisticLighting, ctx.skyBrightness);
+    const closeStar = this.closeupStar();
+    this.closeupLayer.setFocus(closeStar?.star ?? null);
     for (const l of this.layers) l.update(ctx);
+    // Once the star shows as a disc, its catalogue point steps aside.
+    const ci = closeStar?.target?.star?.catalogIndex;
+    this.starsLayer.setHiddenStar(ci !== undefined && this.closeupLayer.radiusPx > 1.5 ? ci : -1);
     // A fully faded-in Street View panorama hides everything else.
     if (this.streetView.opaque) for (const l of this.layers) if (l !== this.earthOverlay) l.active = false;
     this.probePlaceGround(dt);
@@ -619,6 +635,69 @@ export class Engine {
     const nearEarth = 1 - smoothstep(Math.log10(2e7), Math.log10(3e8), la);
     this.postfx.exposureRange.max = 1 + nearEarth * night;
     this.postfx.exposureRange.min = 1;
+  }
+
+  /** Cached target + derived close-up / navigation records for an id. */
+  private focusEntry(id: string) {
+    const key = `${id}|${this.extragalacticLayer.galaxies.length}|${this.stars?.count ?? 0}`;
+    let e = this.focusCache.get(key);
+    if (e) return e;
+    if (this.focusCache.size > 32) this.focusCache.clear();
+    const t = this.targets.resolve(id);
+    e = { target: t, deep: t ? this.deepFocusOf(t) : null, star: null };
+    if (t?.star && t.distanceKnown !== false) {
+      e.star = { id: t.id, position: (o) => t.position(o), radius: t.radius, teff: t.star.teff };
+    }
+    this.focusCache.set(key, e);
+    return e;
+  }
+
+  /** How close navigation may approach a deep-sky target (null: not a deep-sky target). */
+  private deepFocusOf(t: Target): DeepFocus | null {
+    if (t.distanceKnown === false || t.id === 'galaxy:milky-way') return null;
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const engine = this;
+    let minDist: () => number;
+    if (t.star)
+      minDist = () => t.radius * 4; // three radii above the photosphere
+    else if (t.kind === 'galaxy') {
+      // Stop when the galaxy fills the view (its shorter side).
+      minDist = () => {
+        const half = Math.tan(((engine.camera.fovY / 2) * Math.PI) / 180);
+        return t.radius / (half * Math.min(1, engine.width / Math.max(engine.height, 1)));
+      };
+    } else if (t.kind === 'object' || t.kind === 'sky') minDist = () => Math.max(t.radius * 1.2, 1e9);
+    else if (t.kind === 'smallbody') minDist = () => Math.max(t.radius * 4, 2e6);
+    else return null;
+    return {
+      id: t.id,
+      position: (o) => t.position(o),
+      radius: t.radius,
+      get minDist() {
+        return minDist();
+      },
+    };
+  }
+
+  /** The deep-sky object navigation centres on: the selection, else the galaxy we are inside. */
+  private deepFocus(): DeepFocus | null {
+    const sel = useStore.getState().selection;
+    const f = sel ? this.focusEntry(sel).deep : null;
+    if (f) return f;
+    const ex = this.extragalacticLayer;
+    if (ex.closeupIndex >= 0 && ex.closeupWeight > 0.02)
+      return this.focusEntry(`galaxy:${ex.closeupIndex}`).deep;
+    return null;
+  }
+
+  /** Star shown in 3D close-up: the flight's destination, else the selection. */
+  private closeupStar() {
+    const fid = this.flight.active ? this.flight.target?.id : undefined;
+    const f = fid ? this.focusEntry(fid) : null;
+    if (f?.star) return f;
+    const sel = useStore.getState().selection;
+    const s = sel ? this.focusEntry(sel) : null;
+    return s?.star ? s : null;
   }
 
   /** Selects an object by id (opens the info panel). */
@@ -978,6 +1057,17 @@ export class Engine {
    */
   private labelOccluders(): { centre: Vector3; inv: Matrix3; a: number; b: number; id: string }[] {
     const occ: { centre: Vector3; inv: Matrix3; a: number; b: number; id: string }[] = [];
+    // The star in 3D close-up hides what lies behind its disc.
+    const cf = this.closeupLayer.focus;
+    if (cf && this.closeupLayer.active) {
+      occ.push({
+        id: cf.id,
+        centre: cf.position(new Vector3()).sub(this.camera.helio),
+        inv: IDENTITY3,
+        a: cf.radius,
+        b: cf.radius,
+      });
+    }
     if (!this.solarLayer.active) return occ;
     for (const b of this.solarLayer.bodies) {
       if (b.radiusPx < 1) continue;
@@ -1003,7 +1093,7 @@ export class Engine {
     if (occ.length === 0) return false;
     const dir = _labelDir.copy(c.rel).normalize();
     for (const o of occ) {
-      if (c.id === `body:${o.id}`) continue;
+      if (c.id === `body:${o.id}` || c.id === o.id) continue;
       if (c.surface && o.id === 'earth') continue; // does its own horizon test
       const origin = _labelOrigin.copy(o.centre).negate().applyMatrix3(o.inv);
       const d = _labelDir2.copy(dir).applyMatrix3(o.inv);

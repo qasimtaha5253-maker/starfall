@@ -22,6 +22,21 @@ export interface NearestBody {
   centre: Vector3;
 }
 
+/**
+ * A distant object (star, galaxy, nebula…) that navigation should treat as the
+ * centre of attention: zoom toward it and stop at a sensible distance, orbit
+ * around it, zoom out away from it.
+ */
+export interface DeepFocus {
+  id: string;
+  /** Heliocentric ecliptic position (m). */
+  position: (out: Vector3) => Vector3;
+  /** Physical radius (m). */
+  radius: number;
+  /** Closest approach to the centre (m). */
+  minDist: number;
+}
+
 const _o = new Vector3();
 const _d = new Vector3();
 const _c = new Vector3();
@@ -39,6 +54,8 @@ export class NavWorld {
   readonly extraPickers: ExtraPicker[] = [];
   /** Terrain height above the ellipsoid under the camera if known (from 3D tiles), metres. */
   terrainHeight: number | null = null;
+  /** The selected / close-up deep-sky object, if any (set by the engine). */
+  deepFocusProvider: (() => DeepFocus | null) | null = null;
 
   constructor(
     readonly universe: Universe,
@@ -101,6 +118,19 @@ export class NavWorld {
     const rs =
       1 / Math.sqrt((1 - sinLat * sinLat) / body.radius ** 2 + (sinLat * sinLat) / body.polarRadius ** 2);
     return r - rs;
+  }
+
+  /**
+   * The deep-sky focus if it dominates the view: closer to the camera than any
+   * Solar-System surface. Returns its anchor-frame centre and distance.
+   */
+  deepFocus(): { focus: DeepFocus; centre: Vector3; distance: number } | null {
+    const f = this.deepFocusProvider?.();
+    if (!f) return null;
+    const centre = this.camera.helioToAnchor(f.position(_c), new Vector3());
+    const distance = centre.distanceTo(this.camera.position);
+    if (!(distance < this.nearestBody().altitude)) return null;
+    return { focus: f, centre, distance };
   }
 
   /** The body whose surface is closest to the camera. */
