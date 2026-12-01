@@ -10,7 +10,7 @@ import {
 } from 'three';
 import type { FrameContext } from '../../engine/FrameContext';
 import { Layer } from '../../engine/Layer';
-import { EQJ_TO_GAL, raDecDistToGalactic, raDecToEquatorial } from '../../engine/frames';
+import { EQJ_TO_GAL, SUN_GALACTIC_LY, raDecDistToGalactic, raDecToEquatorial } from '../../engine/frames';
 import { logFadeIn, smoothstep } from '../../engine/lod';
 import { apparentMagnitude, pointSpriteForMagnitude } from '../../engine/photometry';
 import { METERS_PER_MLY } from '../../engine/units';
@@ -161,6 +161,8 @@ export const MILKY_WAY_RECORD: GalaxyRecord = {
 
 const _m = new Matrix4();
 const _p = new Vector3();
+/** The Sun, galactocentric, Mly. */
+const SUN_MLY = SUN_GALACTIC_LY.clone().multiplyScalar(1e-6);
 const _s = new Vector3();
 
 /**
@@ -181,6 +183,8 @@ export class ExtragalacticLayer extends Layer {
   /** Visibility of the Milky Way impostor (far views). */
   milkyWayImpostor = 0;
   /** Galaxy shown as a particle close-up (−1 = none) and its 0..1 weight. */
+  /** 1 nearby, → 0 as the camera leaves for the cosmic web (≈ 250 Mly – 1.5 Gly from the Sun). */
+  farFade = 1;
   closeupIndex = -1;
   closeupWeight = 0;
   private closeup: Points | null = null;
@@ -338,7 +342,10 @@ export class ExtragalacticLayer extends Layer {
 
   update(ctx: FrameContext): void {
     const cam = ctx.camera.extragalactic;
-    const sky = 1 - ctx.skyBrightness;
+    // Named galaxies give way to the survey and cosmic web beyond a few hundred Mly.
+    const fromSunMly = _p.copy(cam).sub(SUN_MLY).length();
+    this.farFade = 1 - smoothstep(Math.log10(250), Math.log10(1_500), Math.log10(Math.max(fromSunMly, 1e-9)));
+    const sky = (1 - ctx.skyBrightness) * this.farFade;
     this.active = this.mesh !== null && ctx.skyVisible && sky > 0.004;
     if (!this.active || !this.mesh || !this.sprites) return;
     const fade = this.mesh.geometry.getAttribute('aFade') as InstancedBufferAttribute;

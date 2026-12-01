@@ -29,6 +29,7 @@ describe('formatDistance', () => {
     [4.24 * METERS_PER_LY, '4.24', 'ly'],
     [26_670 * METERS_PER_LY, '26.7', 'kly'],
     [2.5 * METERS_PER_MLY, '2.50', 'Mly'],
+    [46.5e9 * METERS_PER_LY, '46.5', 'Gly'],
   ])('%d m → %s %s', (m, value, unit) => {
     expect(formatDistance(m)).toEqual({ value, unit });
   });
@@ -59,5 +60,14 @@ describe('parseDistance / distanceToken', () => {
       const back = parseDistance(distanceToken(m));
       expect(Math.abs(back - m) / m).toBeLessThan(1e-4);
     }
+  });
+});
+
+describe('Gly', () => {
+  it('round-trips the observable universe through URL tokens', () => {
+    const r = 46.5e9 * METERS_PER_LY;
+    expect(distanceToken(r)).toBe('46.5Gly');
+    expect(parseDistance('46.5Gly') / r).toBeCloseTo(1, 9);
+    expect(formatSpeed(3e9 * METERS_PER_LY).unit).toBe('Gly/s');
   });
 });

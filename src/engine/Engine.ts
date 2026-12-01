@@ -22,6 +22,16 @@ import { decodeEarthLines, type EarthLabels as EarthLabelData } from '../data/ea
 import { InputManager } from '../nav/InputManager';
 import { NavWorld, type DeepFocus } from '../nav/NavWorld';
 import { CloseupLayer, type StarFocus } from '../layers/closeup/CloseupLayer';
+import { CosmosLayer } from '../layers/cosmos/CosmosLayer';
+import {
+  CMB_RADIUS_LY,
+  OBSERVABLE,
+  OBSERVABLE_RADIUS_LY,
+  STRUCTURES,
+  structurePositionLy,
+} from '../layers/cosmos/structures';
+import { generateWeb, loadSurvey } from '../data/cosmos';
+import { loadTexture } from '../data/assets';
 import { OrbitController } from '../nav/OrbitController';
 import { FlyTo } from '../nav/FlyTo';
 import { FreeFlight } from '../nav/FreeFlight';
@@ -30,7 +40,7 @@ import type { Layer } from './Layer';
 import type { BodyId } from '../data/bodies';
 import type { MoonElements } from './Universe';
 import { LabelOverlay, type LabelCandidate, type LabelKind } from '../ui/labels/LabelOverlay';
-import { GAL_TO_ECL, SUN_GALACTIC_LY, galacticLyToEclipticMeters } from './frames';
+import { ECL_TO_GAL, GAL_TO_ECL, SUN_GALACTIC_LY, galacticLyToEclipticMeters } from './frames';
 import { apparentMagnitude } from './photometry';
 import { METERS_PER_KM, METERS_PER_LY } from './units';
 import { PostFX } from './PostFX';
@@ -126,6 +136,10 @@ export class Engine {
   /** 3D close-up of the selected (or approached) star. */
   readonly closeupLayer: CloseupLayer;
   readonly extragalacticLayer: ExtragalacticLayer;
+  /** Survey galaxies, the cosmic web and the CMB: the observable universe. */
+  readonly cosmosLayer: CosmosLayer;
+  private cosmosState: 'idle' | 'loading' | 'ready' = 'idle';
+  private cmbState: 'idle' | 'loading' | 'done' = 'idle';
   readonly galaxyLayer: GalaxyLayer;
 
   stars: StarCatalog | null = null;
@@ -189,6 +203,7 @@ export class Engine {
     this.universe.update(this.clock.astro);
 
     // Layers, far → near
+    this.cosmosLayer = new CosmosLayer();
     this.extragalacticLayer = new ExtragalacticLayer();
     this.galaxyLayer = new GalaxyLayer(
       this.renderer,
@@ -298,6 +313,7 @@ export class Engine {
 
   get layers(): Layer[] {
     return [
+      this.cosmosLayer,
       this.extragalacticLayer,
       this.galaxyLayer,
       this.starsLayer,
@@ -593,6 +609,7 @@ export class Engine {
     const overlays = useStore.getState().overlays;
     this.earthOverlay.showBorders = overlays.borders;
     this.applyLighting(overlays.realisticLighting, ctx.skyBrightness);
+    this.maybeLoadCosmos();
     const closeStar = this.closeupStar();
     this.closeupLayer.setFocus(closeStar?.star ?? null);
     for (const l of this.layers) l.update(ctx);
@@ -655,6 +672,58 @@ export class Engine {
     const nearEarth = 1 - smoothstep(Math.log10(2e7), Math.log10(3e8), la);
     this.postfx.exposureRange.max = 1 + nearEarth * night;
     this.postfx.exposureRange.min = 1;
+  }
+
+  /**
+   * The observable universe loads on demand: survey galaxies and the
+   * procedural web once we leave the Local Volume, the CMB map further out.
+   */
+  private maybeLoadCosmos(): void {
+    const dLy = _skyRel.copy(this.camera.galactic).sub(SUN_GALACTIC_LY).length();
+    if (this.cosmosState === 'idle' && dLy > 1e7) {
+      this.cosmosState = 'loading';
+      void (async () => {
+        const [twoMrs, sdss] = await Promise.all([
+          loadSurvey('cosmos-2mrs', '2MASS Redshift Survey (2MRS)'),
+          loadSurvey('cosmos-sdss', 'SDSS galaxy sample'),
+        ]);
+        this.cosmosLayer.setPoints('twoMrs', twoMrs);
+        const tier = this.quality.tier;
+        // Phones and low tiers: every second SDSS galaxy is plenty.
+        const thin = (a: Float32Array | null) => {
+          if (!a || (tier !== 'low' && !IS_MOBILE)) return a;
+          const out = new Float32Array(Math.floor(a.length / 8) * 4);
+          for (let i = 0; i < out.length / 4; i++) out.set(a.subarray(i * 8, i * 8 + 4), i * 4);
+          return out;
+        };
+        this.cosmosLayer.setPoints('sdss', thin(sdss));
+        const counts = { high: [220_000, 200_000], medium: [150_000, 130_000], low: [90_000, 70_000] }[tier];
+        try {
+          const web = await generateWeb({
+            seed: 20_260_101,
+            nearCount: counts[0],
+            farCount: counts[1],
+            haveNearSurvey: twoMrs !== null,
+          });
+          this.cosmosLayer.setPoints('near', web.near);
+          this.cosmosLayer.setPoints('far', web.far);
+        } catch (e) {
+          console.warn('[starfall] cosmic web generation failed', e);
+        }
+        this.cosmosState = 'ready';
+      })();
+    }
+    if (this.cmbState === 'idle' && dLy > 2e9) {
+      this.cmbState = 'loading';
+      loadTexture('sky/cmb.jpg')
+        .then((t) => this.cosmosLayer.setCmbMap(t))
+        .catch(() =>
+          console.warn(
+            '[starfall] Planck CMB map (textures/sky/cmb.jpg) not found — drawing a procedural CMB. Run `npm run data` to download it.',
+          ),
+        )
+        .finally(() => (this.cmbState = 'done'));
+    }
   }
 
   /** Cached target + derived close-up / navigation records for an id. */
@@ -869,7 +938,8 @@ export class Engine {
     let ref = refId ? this.targets.resolve(refId) : null;
     if (!ref) {
       const sunDist = cam.helio.length();
-      if (sunDist < 2 * METERS_PER_LY) refId = `body:${this.nav.focusBody().body.id}`;
+      if (sunDist > 5e8 * METERS_PER_LY) refId = OBSERVABLE.id;
+      else if (sunDist < 2 * METERS_PER_LY) refId = `body:${this.nav.focusBody().body.id}`;
       else if (cam.galactic.length() < 200_000) refId = 'galaxy:milky-way';
       else {
         const gal = this.extragalacticLayer.galaxies;
@@ -1012,6 +1082,17 @@ export class Engine {
     }
     const hit = this.nav.pickScreen(x, y);
     if (!hit) {
+      // The CMB shell: the observable universe's info.
+      if (this.cosmosLayer.shellOpacity > 0.15) {
+        const dir = this.nav.rayFromScreen(x, y).applyMatrix3(ECL_TO_GAL);
+        const o = this.cosmosLayer.camGly;
+        const R = CMB_RADIUS_LY / 1e9;
+        const b = o.dot(dir);
+        if (b * b - (o.lengthSq() - R * R) >= 0) {
+          this.select(OBSERVABLE.id);
+          return;
+        }
+      }
       if (!double) this.select(null);
       return;
     }
@@ -1185,16 +1266,65 @@ export class Engine {
       if (g.self) {
         if (camMly.length() < 0.06) continue; // inside the Milky Way
       } else if (mag > 8.5 && rPx < 6) continue;
-      if (rPx > this.height * 0.8) continue;
+      if (rPx > this.height * 0.8 || ex.farFade < 0.05) continue;
       const c = this.candidate(n++);
       c.id = g.self ? 'galaxy:milky-way' : `galaxy:${i}`;
       c.text = g.name;
       c.kind = 'galaxy';
       c.rel.copy(g.position!).sub(camMly).applyMatrix3(GAL_TO_ECL);
       c.priority = Math.min(mag, 12 - Math.log2(rPx + 1) * 2) - 3;
-      c.alpha = Math.min(1, Math.max(0.35, 1 - (mag - 6) / 4)) * daylightFade;
+      c.alpha = Math.min(1, Math.max(0.35, 1 - (mag - 6) / 4)) * daylightFade * ex.farFade;
       c.offsetPx = Math.min(rPx, 40);
       out.push(c);
+    }
+    // The largest structures, each at its own scale, and the edge of the observable universe.
+    const cosmos = this.cosmosLayer;
+    const dLy = cosmos.distance * 1e9;
+    if (dLy > 3e6 && daylightFade > 0.01) {
+      const camLy = _markerPos.copy(cosmos.camGly).multiplyScalar(1e9);
+      for (const st of STRUCTURES) {
+        const w =
+          smoothstep(Math.log10(st.labelFrom), Math.log10(st.labelFrom * 1.6), Math.log10(dLy)) *
+          (1 - smoothstep(Math.log10(st.labelTo / 1.6), Math.log10(st.labelTo), Math.log10(dLy)));
+        if (w < 0.02) continue;
+        const c = this.candidate(n++);
+        c.id = st.id;
+        c.text = st.name;
+        c.kind = 'structure';
+        c.rel.copy(structurePositionLy(st, _labelDir)).sub(camLy).applyMatrix3(GAL_TO_ECL);
+        c.priority = -120;
+        c.alpha = w;
+        out.push(c);
+      }
+      // The rim: the observable universe's edge, then (further out) its name above it.
+      if (dLy > 1.2e10) {
+        const up = _labelDir2.set(0, 1, 0).applyQuaternion(this.camera.quatGal);
+        const toC = _labelOrigin.copy(cosmos.camGly).negate().normalize();
+        up.addScaledVector(toC, -up.dot(toC)).normalize();
+        const edge = (text: string, id: string, k: number, w: number) => {
+          if (w < 0.02) return;
+          const c = this.candidate(n++);
+          c.id = id;
+          c.text = text;
+          c.kind = 'structure';
+          c.rel
+            .copy(up)
+            .multiplyScalar(OBSERVABLE_RADIUS_LY * k)
+            .sub(camLy)
+            .applyMatrix3(GAL_TO_ECL);
+          c.priority = -130;
+          c.alpha = w;
+          out.push(c);
+        };
+        const L = Math.log10(dLy);
+        edge(
+          'Observable universe edge',
+          OBSERVABLE.id,
+          1,
+          smoothstep(10.1, 10.4, L) * (1 - smoothstep(10.75, 10.95, L)),
+        );
+        edge('Observable Universe', OBSERVABLE.id, 1.12, smoothstep(10.65, 10.85, L));
+      }
     }
     // Notable objects (galactic frame, ly)
     const gl = this.galaxyLayer;

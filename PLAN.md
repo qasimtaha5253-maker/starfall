@@ -434,5 +434,34 @@ src/
     fade as the globe shrinks and compensate for upscaling.
   - Tests: `pinchGesture.test.ts` (gesture locking), `orbitTouch.test.ts`
     (zoom-out pivot, level horizon, tilt limits, twist, free-flight dive).
+- **The observable universe.** Zoom-out now goes to 300 Gly: the whole
+  observable universe as a ball (46.5 Gly comoving radius) centred on the Sun.
+  - Data, built at deploy time by `scripts/build-cosmos.mjs` (all optional):
+    2MRS (~44k galaxies; HEASARC TDAT, else VizieR), a spread-out SDSS
+    spectroscopic subset (SkyServer SQL, DR18 then DR17) and the ESA Planck
+    2013 CMB map (CC BY-SA 3.0 IGO), reprojected Mollweide → equirectangular
+    in the build. Redshift → comoving distance (flat ΛCDM, H₀ 70, Ωm 0.3);
+    Sun-centred galactic axes in Gly; 16 bytes per galaxy. Parsers are driven
+    by each file's own header (none of these hosts is reachable from the dev
+    container; verified on production via `data/manifest.json`).
+  - Procedural cosmic web (illustrative, worker-generated, deterministic):
+    within 1.6 Gly a Voronoi-like web (250 Mly cells, filaments 10–25 Mly
+    thick, clusters, field galaxies) that fades out where 2MRS covers the sky
+    and fills the Zone of Avoidance; beyond, a homogeneous population thinning
+    out at the dark ages (44 Gly). 160k–420k points by tier.
+  - `CosmosLayer` (drawn first): additive points with a zoom-relative
+    exposure and depth fog for the web, each set fading in and out at its
+    own scales (2MRS from 30 Mly, web 0.25–18 Gly, far universe from 1.5 Gly);
+    the CMB shell at 45.7 Gly — a faint glowing ball from outside (brighter
+    limb), a barely-there veil from inside; procedural CMB if the map is
+    missing. Named galaxies fade out between 250 Mly and 1.5 Gly.
+  - Labels by scale: Local Group, Virgo Supercluster, Great Attractor,
+    Laniakea, Sloan Great Wall, "Observable universe edge" (on the rim), and
+    "Observable Universe"; "You are here" stays at the centre. Targets
+    (`universe:*`) are searchable, deep-linkable and fly-to-able; tapping the
+    shell or the label opens the Observable Universe panel (size, age, why a
+    sphere centred on us, which parts are real and which illustrative).
+  - HUD distances switch to Gly beyond 1 billion light-years, marked
+    "comoving".
 - `npm audit` reports 4 moderate advisories in `workbox-build` → `glob`/`minimatch`
   (dev-only, used by `vite-plugin-pwa` at build time; not shipped to the browser).

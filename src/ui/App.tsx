@@ -1,5 +1,5 @@
 import { useStore } from '../state/store';
-import { formatDistanceString, formatSpeedString } from '../engine/units';
+import { COMOVING_FROM, formatDistanceString, formatSpeedString } from '../engine/units';
 import { Attribution, DevNotice } from './Attribution';
 import { FreeFlightControls } from './FreeFlightControls';
 import { ModeSwitcher } from './ModeSwitcher';
@@ -67,7 +67,10 @@ export function App() {
       </Safe>
       <Diagnostics />
       <div className="hud-debug mono" hidden={streetView}>
-        <div>ALT {formatDistanceString(t.altitude)}</div>
+        <div>
+          ALT {formatDistanceString(t.altitude)}
+          {t.altitude >= COMOVING_FROM && <span className="hud-note"> comoving</span>}
+        </div>
         <div>SPD {formatSpeedString(t.speed)}</div>
         <div>REF {t.nearestBody}</div>
         <div>FRM {t.frame}</div>

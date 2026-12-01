@@ -18,6 +18,7 @@ is printed in the build log and in the browser console.
 | Milky Way all-sky backdrop (`textures/sky/milkyway.jpg`) | ESA Gaia DR2 all-sky map, "Gaia's sky in colour", equirectangular galactic projection. **ESA/Gaia/DPAC.** Acknowledgement: A. Moitinho / A. F. Silva / M. Barros / C. Barata, University of Lisbon, Portugal; H. Savietto, Fork Research, Portugal. | CC BY-SA 3.0 IGO |
 | Photorealistic 3D Tiles | Google Maps Platform — Map Tiles API | Google Maps Platform Terms; attribution shown in-app |
 | Street View panoramas | Google Maps Platform — Map Tiles API (Street View tiles and metadata) | Google Maps Platform Terms; "Google Maps", the panorama's copyright and a "Report a problem" link are shown in-app |
+| Cosmic microwave background (`textures/sky/cmb.jpg`) | ESA Planck 2013 CMB temperature map (<https://www.esa.int/ESA_Multimedia/Images/2013/03/Planck_CMB>), reprojected at build time from Mollweide to an equirectangular galactic map. **Credit: ESA and the Planck Collaboration.** When unavailable, the app draws a procedural stand-in. | CC BY-SA 3.0 IGO |
 | Fallback imagery (no Google key) | EOX IT Services GmbH — Sentinel-2 cloudless 2016 (contains modified Copernicus Sentinel data 2016) | CC BY 4.0 |
 
 Textures are resized and re-encoded (JPEG/PNG) at build time. The Gaia map is
@@ -39,6 +40,10 @@ shared under the same CC BY-SA 3.0 IGO licence.
 | Coastlines, country and province borders (`data/earth-lines.bin`); country, province and city labels (`data/earth-labels.json`) | Natural Earth (naturalearthdata.com, via the nvkelso/natural-earth-vector GitHub mirror): 1:50m coastline and countries, 1:10m boundary lines, admin-1 label points and populated places. Made with Natural Earth. | Public domain |
 | Milky Way spiral arms (exterior model) | Logarithmic-spiral fits from Reid et al. (2014, ApJ 783, 130), Table 2 | Published parameters; attribution given |
 | Planet, Moon and Sun positions | astronomy-engine (Don Cross) | MIT |
+| Nearby universe (`data/cosmos-2mrs.bin`) | 2MASS Redshift Survey (Huchra et al. 2012, ApJS 199, 26), ~44,000 galaxies, via NASA HEASARC (TWOMASSRSC) or CDS VizieR (J/ApJS/199/26). Positions: comoving distance from redshift (flat ΛCDM, H₀ = 70, Ωm = 0.3). "This publication makes use of data products from the Two Micron All Sky Survey, a joint project of the University of Massachusetts and IPAC/Caltech, funded by NASA and the NSF." | Public catalogue data; attribution given |
+| Deeper universe (`data/cosmos-sdss.bin`) | A spread-out subset of Sloan Digital Sky Survey spectroscopic galaxies (DR18, else DR17) from the SkyServer SQL service. "Funding for the Sloan Digital Sky Survey has been provided by the Alfred P. Sloan Foundation, the U.S. Department of Energy Office of Science, and the Participating Institutions." (sdss.org) | SDSS data release policy: free use with acknowledgement |
+| Cosmic web beyond the surveys | **Procedural and illustrative** (`src/layers/cosmos/cosmicWeb.ts`): a Voronoi-like web with ~250 Mly cells near us and a homogeneous distribution out to the dark ages (44 Gly). It reproduces the statistics, not real galaxies. | — (generated) |
+| Large-scale structures (Local Group, Virgo Supercluster, Great Attractor, Laniakea, Sloan Great Wall) | Positions and sizes from McConnachie (2012), Mei et al. (2007), Lynden-Bell et al. (1988), Tully et al. (2014, Nature 513, 71) and Gott et al. (2005, ApJ 624, 463) | Published values; attribution given |
 
 ## Search and info services (live, not stored)
 

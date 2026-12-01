@@ -4,6 +4,7 @@
  * (JPL SBDB via /api/sbdb), any named sky object (CDS Sesame, from the
  * browser) and coordinates (lat/lon or RA/Dec).
  */
+import { OBSERVABLE, STRUCTURES } from '../layers/cosmos/structures';
 import Fuse from 'fuse.js';
 import type { Engine } from '../engine/Engine';
 import type { SbdbResponse } from '../../api/sbdb';
@@ -188,6 +189,19 @@ export class SearchController {
         subtitle: formatDistanceString(o.distLy * METERS_PER_LY),
       });
     });
+    for (const st of [OBSERVABLE, ...STRUCTURES]) {
+      entries.push({
+        id: st.id,
+        title: st.name,
+        aliases: st.id === OBSERVABLE.id ? ['Universe', 'Cosmic microwave background', 'CMB'] : [],
+        group: 'deep',
+        tag: st.id === OBSERVABLE.id ? 'Universe' : 'Structure',
+        subtitle:
+          st.id === OBSERVABLE.id
+            ? '46.5 Gly radius, centred on us'
+            : formatDistanceString(st.distLy * METERS_PER_LY),
+      });
+    }
     this.fuse = new Fuse(entries, {
       keys: [
         { name: 'title', weight: 2 },
