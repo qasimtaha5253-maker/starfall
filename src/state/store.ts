@@ -64,12 +64,24 @@ export interface Overlays {
   streets: boolean;
   /** True darkness at night (off: Google-Earth-like readable night + auto-exposure). */
   realisticLighting: boolean;
+  /** Constellation stick figures, IAU boundaries and names. */
+  constellationLines: boolean;
+  constellationBoundaries: boolean;
+  constellationNames: boolean;
 }
 
 const OVERLAYS_KEY = 'starfall.overlays';
 
 function loadOverlays(): Overlays {
-  const def: Overlays = { borders: true, cities: true, streets: true, realisticLighting: false };
+  const def: Overlays = {
+    borders: true,
+    cities: true,
+    streets: true,
+    realisticLighting: false,
+    constellationLines: false,
+    constellationBoundaries: false,
+    constellationNames: false,
+  };
   try {
     return { ...def, ...JSON.parse(localStorage.getItem(OVERLAYS_KEY) ?? '{}') };
   } catch {

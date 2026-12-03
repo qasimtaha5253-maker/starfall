@@ -7,7 +7,8 @@
 //     f32 x, f32 y, f32 z     galactic cartesian, light-years, relative to the Sun (epoch J2000)
 //     f32 absMag              absolute V magnitude
 //     u8 r, u8 g, u8 b        sRGB colour from B−V
-//     u8 flags                bit0 = the Sun, bit1 = has a proper name, bit2 = radial velocity known
+//     u8 flags                bit0 = the Sun, bit1 = has a proper name, bit2 = radial velocity known,
+//                             bit3 = distance estimated from the spectral type (no usable parallax)
 //     f32 vx, f32 vy, f32 vz  space velocity relative to the Sun, galactic, light-years per year
 //                             (HYG: from proper motion + radial velocity; tangential only when no RV)
 //
@@ -21,6 +22,7 @@
 import { readFile, unlink } from 'node:fs/promises';
 import { Rotation_EQJ_GAL } from 'astronomy-engine';
 import { download, tryDownload, log, warn, writeOut } from './lib/util.mjs';
+import { buildConstellations } from './build-constellations.mjs';
 
 const HYG_URL = 'https://raw.githubusercontent.com/astronexus/HYG-Database/main/hyg/CURRENT/hygdata_v41.csv';
 const GAIA_TAP = 'https://gea.esac.esa.int/tap-server/tap/sync';
@@ -33,6 +35,8 @@ const HIP_MAX = 120_404;
 const HIP_CHUNK = 10_000;
 /** The main Hipparcos numbering ends here; the few higher numbers are sparse extra entries. */
 const HIP_DENSE_MAX = 118_218;
+/** Stars with an unusable parallax are kept (at an estimated distance) when brighter than this. */
+const ESTIMATE_MAX_MAG = 7;
 
 const GREEK = {
   Alp: 'α',
@@ -85,6 +89,56 @@ export function parseCsvLine(line) {
   return out;
 }
 
+/** Main-sequence absolute V magnitude by spectral class (O…M). */
+const DWARF_MV = { O: -4.5, B: -1.2, A: 1.5, F: 3.2, G: 4.8, K: 6.5, M: 9.5 };
+
+/**
+ * Rough absolute V magnitude from an MK spectral type, for stars whose
+ * Hipparcos parallax is unusable (mostly distant supergiants). Bright stars
+ * with no luminosity class are taken as giants.
+ */
+export function photometricAbsMag(spect) {
+  const s = String(spect ?? '').trim();
+  const lc = /(Ia0|Ia\+|Iab|Ia|Ib|III|II|IV|VI|V|I)(?![IV])/.exec(s.replace(/^[OBAFGKM][0-9.]*/, ''))?.[1];
+  switch (lc) {
+    case 'Ia0':
+    case 'Ia+':
+      return -8.5;
+    case 'Ia':
+      return -7;
+    case 'Iab':
+    case 'I':
+      return -6;
+    case 'Ib':
+      return -5;
+    case 'II':
+      return -2.5;
+    case 'III':
+      return 0.3;
+    case 'IV':
+      return 2.2;
+    case 'V':
+    case 'VI':
+      return DWARF_MV[s[0]] ?? 4.8;
+    default:
+      return 0.3;
+  }
+}
+
+/** Equatorial velocity (pc/yr) from proper motion (mas/yr, μα·cosδ), radial velocity (km/s) and distance (pc). */
+function equatorialVelocity(raDeg, decDeg, distPc, pmra, pmdec, rv) {
+  const a = (raDeg * Math.PI) / 180;
+  const d = (decDeg * Math.PI) / 180;
+  const vRa = 4.740470446 * (pmra / 1000) * distPc;
+  const vDec = 4.740470446 * (pmdec / 1000) * distPc;
+  const k = 1 / 977_792.2; // km/s → pc/yr
+  return [
+    (rv * Math.cos(d) * Math.cos(a) - vRa * Math.sin(a) - vDec * Math.sin(d) * Math.cos(a)) * k,
+    (rv * Math.cos(d) * Math.sin(a) + vRa * Math.cos(a) - vDec * Math.sin(d) * Math.sin(a)) * k,
+    (rv * Math.sin(d) + vDec * Math.cos(d)) * k,
+  ];
+}
+
 /** B−V → sRGB (Ballesteros temperature + Tanner Helland blackbody fit), 0..255. */
 export function bvToRgb255(bv) {
   const b = Math.min(Math.max(Number.isFinite(bv) ? bv : 0.6, -0.4), 2.0);
@@ -131,17 +185,37 @@ export async function buildStars({ maxCount = 120_000 } = {}) {
     const mag = Number(f[col.mag]);
     const id = Number(f[col.id]);
     if (!Number.isFinite(mag) || !Number.isFinite(dist)) continue;
-    if (dist >= 100000) continue; // HYG marks unknown parallax as 100000 pc
+    // HYG marks an unusable parallax as 100000 pc. Naked-eye stars among them
+    // (mostly distant supergiants such as κ Cas or α Cam) are kept at a
+    // distance estimated from their spectral type, so the sky and the
+    // constellation figures stay complete; flag bit 3 marks the estimate.
+    let distPc = dist;
+    let estimated = false;
+    if (dist >= 100000) {
+      if (mag >= ESTIMATE_MAX_MAG) continue;
+      distPc = Math.min(5000, Math.max(10, 10 ** ((mag - photometricAbsMag(f[col.spect]) + 5) / 5)));
+      estimated = true;
+    }
     const isSun = id === 0;
-    const x = Number(f[col.x]);
-    const y = Number(f[col.y]);
-    const z = Number(f[col.z]);
+    const raDeg = Number(f[col.ra]) * 15;
+    const decDeg = Number(f[col.dec]);
+    const cd = Math.cos((decDeg * Math.PI) / 180);
+    const x = estimated ? distPc * cd * Math.cos((raDeg * Math.PI) / 180) : Number(f[col.x]);
+    const y = estimated ? distPc * cd * Math.sin((raDeg * Math.PI) / 180) : Number(f[col.y]);
+    const z = estimated ? distPc * Math.sin((decDeg * Math.PI) / 180) : Number(f[col.z]);
     const gx = rot[0][0] * x + rot[1][0] * y + rot[2][0] * z;
     const gy = rot[0][1] * x + rot[1][1] * y + rot[2][1] * z;
     const gz = rot[0][2] * x + rot[1][2] * y + rot[2][2] * z;
-    const vx = Number(f[col.vx]) || 0;
-    const vy = Number(f[col.vy]) || 0;
-    const vz = Number(f[col.vz]) || 0;
+    const [vx, vy, vz] = estimated
+      ? equatorialVelocity(
+          raDeg,
+          decDeg,
+          distPc,
+          Number(f[col.pmra]) || 0,
+          Number(f[col.pmdec]) || 0,
+          Number(f[col.rv]) || 0,
+        )
+      : [Number(f[col.vx]) || 0, Number(f[col.vy]) || 0, Number(f[col.vz]) || 0];
     const gvx = rot[0][0] * vx + rot[1][0] * vy + rot[2][0] * vz;
     const gvy = rot[0][1] * vx + rot[1][1] * vy + rot[2][1] * vz;
     const gvz = rot[0][2] * vx + rot[1][2] * vy + rot[2][2] * vz;
@@ -151,11 +225,12 @@ export async function buildStars({ maxCount = 120_000 } = {}) {
       proper: f[col.proper] || '',
       desig: designation(f[col.bayer], f[col.flam], f[col.con]),
       con: f[col.con] || '',
-      ra: Number(f[col.ra]) * 15,
-      dec: Number(f[col.dec]),
-      distLy: dist * LY_PER_PC,
+      ra: raDeg,
+      dec: decDeg,
+      distLy: distPc * LY_PER_PC,
       mag: isSun ? -26.74 : mag,
-      absmag: Number(f[col.absmag]),
+      absmag: estimated ? mag - 5 * Math.log10(distPc / 10) : Number(f[col.absmag]),
+      estimated,
       spect: f[col.spect] || '',
       ci: Number(f[col.ci]),
       g: isSun ? [0, 0, 0] : [gx * LY_PER_PC, gy * LY_PER_PC, gz * LY_PER_PC],
@@ -183,7 +258,10 @@ export async function buildStars({ maxCount = 120_000 } = {}) {
     buf.writeUInt8(r, o + 16);
     buf.writeUInt8(g, o + 17);
     buf.writeUInt8(b, o + 18);
-    buf.writeUInt8((s.isSun ? 1 : 0) | (s.proper ? 2 : 0) | (s.hasRv ? 4 : 0), o + 19);
+    buf.writeUInt8(
+      (s.isSun ? 1 : 0) | (s.proper ? 2 : 0) | (s.hasRv ? 4 : 0) | (s.estimated ? 8 : 0),
+      o + 19,
+    );
     buf.writeFloatLE(s.v[0], o + 20);
     buf.writeFloatLE(s.v[1], o + 24);
     buf.writeFloatLE(s.v[2], o + 28);
@@ -206,7 +284,14 @@ export async function buildStars({ maxCount = 120_000 } = {}) {
   await writeOut('data/stars.bin', buf);
   await writeOut('data/stars.json', JSON.stringify(names));
   log(`stars: ${selected.length} stars (${(buf.length / 1e6).toFixed(2)} MB), ${names.length} named`);
-  await buildGaiaMotion(selected);
+  const hipIndex = new Map();
+  selected.forEach((s, i) => s.hip && hipIndex.set(Number(s.hip), i));
+  try {
+    await buildConstellations(hipIndex);
+  } catch (e) {
+    warn(`Constellations: ${e.message}`);
+  }
+  await buildGaiaMotion(selected, hipIndex);
 }
 
 /** Parses the CSV answer of one Gaia query; null if it is an error or was cut short. */
@@ -261,9 +346,7 @@ async function gaiaChunk(lo, hi) {
  * the catalogue (stars-gaia.bin). Missing chunks just leave those stars on
  * their HYG values.
  */
-async function buildGaiaMotion(selected) {
-  const index = new Map();
-  selected.forEach((s, i) => s.hip && index.set(Number(s.hip), i));
+async function buildGaiaMotion(selected, index) {
   const ranges = [];
   for (let lo = 1; lo <= HIP_MAX; lo += HIP_CHUNK) ranges.push([lo, Math.min(lo + HIP_CHUNK - 1, HIP_MAX)]);
   const results = [];
