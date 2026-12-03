@@ -3,9 +3,21 @@ import { shareCurrentView } from './InfoPanel';
 import { TimePanel } from './TimeControls';
 
 const OVERLAY_ITEMS: { key: keyof Overlays; label: string; hint: string; section?: string }[] = [
-  { key: 'borders', label: 'Borders', hint: 'Countries, coastlines, provinces' },
+  { key: 'borders', label: 'Borders', hint: 'Countries, coastlines, provinces', section: 'Earth' },
   { key: 'cities', label: 'Cities & places', hint: 'Cities, towns, neighbourhoods' },
   { key: 'streets', label: 'Street names', hint: 'OpenStreetMap, near the ground' },
+  {
+    key: 'constellationLines',
+    label: 'Constellation figures',
+    hint: 'Stick figures that move with the stars',
+    section: 'Sky',
+  },
+  { key: 'constellationNames', label: 'Constellation names', hint: 'The 88 IAU constellations' },
+  {
+    key: 'constellationBoundaries',
+    label: 'Constellation boundaries',
+    hint: 'Official IAU borders on the sky',
+  },
   {
     key: 'realisticLighting',
     label: 'Realistic lighting',
@@ -14,7 +26,7 @@ const OVERLAY_ITEMS: { key: keyof Overlays; label: string; hint: string; section
   },
 ];
 
-/** Earth layer menu: toggles for borders / cities / streets. */
+/** Layer menu: Earth overlays, sky overlays and display options. */
 function LayersMenu() {
   const overlays = useStore((s) => s.overlays);
   const setOverlay = useStore((s) => s.setOverlay);

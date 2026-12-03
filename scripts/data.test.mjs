@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { mapHubble, nameKey, parseVizierTsv } from './build-galaxies.mjs';
 import { parseMoonElements } from './build-moons.mjs';
-import { parseGaiaChunk } from './build-stars.mjs';
+import { parseGaiaChunk, photometricAbsMag } from './build-stars.mjs';
+import { edgePolyline, figureLines, parseEdge, precessB1875ToJ2000 } from './build-constellations.mjs';
+import { Constellation } from 'astronomy-engine';
 import { parseCsv, parseCsvLine } from './lib/util.mjs';
 
 describe('galaxy catalogue helpers', () => {
@@ -170,5 +172,99 @@ describe('Gaia DR3 chunk answers', () => {
     expect(
       parseGaiaChunk(`hip,rv,pmra,pmdec,gmag\n${rows(120_001, 20, 20)}\n`, 120_001, 120_404),
     ).toHaveLength(20);
+  });
+});
+
+describe('constellations', () => {
+  const EDGES = [
+    '559:560 M+ 00:00:00 -82:30:00 00:00:00 -75:00:00 HYI OCT',
+    '621:558 M+ 03:30:00 -85:00:00 03:30:00 -82:30:00 MEN OCT',
+    '198:199 P+ 08:00:00 +86:30:00 14:30:00 +86:30:00 CAM UMI',
+    '317:318 M+ 21:00:00 +86:00:00 21:00:00 +86:10:00 CEP UMI',
+    '006:007 P+ 23:35:00 +48:00:00 00:10:00 +48:00:00 AND CAS',
+    '283:284 P+ 23:35:00 +66:00:00 00:20:00 +66:00:00 CAS CEP',
+    '466:467 P+ 04:40:00 -04:00:00 05:05:00 -04:00:00 ERI ORI',
+    '085:086 P+ 18:35:00 +02:00:00 18:52:00 +02:00:00 AQL SER2',
+  ];
+  const D = Math.PI / 180;
+  const unit = (ra, dec) => [
+    Math.cos(dec * D) * Math.cos(ra * D),
+    Math.cos(dec * D) * Math.sin(ra * D),
+    Math.sin(dec * D),
+  ];
+  const toRaDec = ([x, y, z]) => [(Math.atan2(y, x) / D + 360) % 360, Math.asin(z) / D];
+
+  it('parses Stellarium boundary edges (B1875)', () => {
+    const e = parseEdge(EDGES[4]);
+    expect(e.type).toBe('P');
+    expect(e.ra1).toBeCloseTo(353.75, 6);
+    expect(e.ra2).toBeCloseTo(2.5, 6);
+    expect(e.dec1).toBe(48);
+    expect(e.between).toEqual(['AND', 'CAS']);
+    expect(parseEdge('rubbish')).toBeNull();
+  });
+
+  it('precessed boundaries separate the two constellations astronomy-engine puts on either side', () => {
+    for (const s of EDGES) {
+      const e = parseEdge(s);
+      const pts = edgePolyline(e);
+      expect(pts.length).toBeGreaterThanOrEqual(4);
+      if (e.type === 'P') expect(pts.length / 2).toBeGreaterThan(Math.abs(e.ra2 - e.ra1) % 360 > 180 ? 2 : 1);
+      const want = e.between.map((x) => x.replace(/\d$/, '')).sort();
+      for (let k = 2; k + 1 < pts.length; k += 2) {
+        const a = unit(pts[k - 2], pts[k - 1]);
+        const b = unit(pts[k], pts[k + 1]);
+        const m = a.map((v, j) => v + b[j]);
+        // Perpendicular to the edge, on the sky: m × (b − a).
+        const t = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        const n = [m[1] * t[2] - m[2] * t[1], m[2] * t[0] - m[0] * t[2], m[0] * t[1] - m[1] * t[0]];
+        const ml = Math.hypot(...m);
+        const nl = Math.hypot(...n);
+        const side = (sgn) =>
+          toRaDec(
+            m.map((v, j) => v / ml + (sgn * 0.002 * n[j]) / nl).map((v, _j, arr) => v / Math.hypot(...arr)),
+          );
+        const got = [1, -1]
+          .map((sgn) => {
+            const [ra, dec] = side(sgn);
+            return Constellation(ra / 15, dec).symbol.toUpperCase();
+          })
+          .sort();
+        expect(got, s).toEqual(want);
+      }
+    }
+  });
+
+  it('B1875 → J2000 precession moves points by the expected ~1.75°', () => {
+    const [ra, dec] = precessB1875ToJ2000(0, 0);
+    expect(ra).toBeGreaterThan(1.5);
+    expect(ra).toBeLessThan(1.8);
+    expect(dec).toBeGreaterThan(0.6);
+    expect(dec).toBeLessThan(0.75);
+  });
+
+  it('figure polylines map to catalogue stars and split at stars the catalogue lacks', () => {
+    const idx = new Map([
+      [10, 0],
+      [20, 1],
+      [30, 2],
+      [50, 3],
+    ]);
+    expect(figureLines([[10, 20, 30]], idx)).toEqual([[0, 1, 2]]);
+    expect(figureLines([[10, 20, 40, 30, 50]], idx)).toEqual([
+      [0, 1],
+      [2, 3],
+    ]);
+    expect(figureLines([[10, 40]], idx)).toEqual([]);
+  });
+
+  it('estimates absolute magnitude from the MK luminosity class', () => {
+    expect(photometricAbsMag('O9Ia')).toBe(-7);
+    expect(photometricAbsMag('A0Iab')).toBe(-6);
+    expect(photometricAbsMag('K5Ib')).toBe(-5);
+    expect(photometricAbsMag('G8IIIvar')).toBeCloseTo(0.3);
+    expect(photometricAbsMag('B2IV-V')).toBeCloseTo(2.2);
+    expect(photometricAbsMag('A1Vn')).toBeCloseTo(1.5);
+    expect(photometricAbsMag('')).toBeCloseTo(0.3);
   });
 });

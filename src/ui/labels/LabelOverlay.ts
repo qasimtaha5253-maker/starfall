@@ -6,6 +6,7 @@ export type LabelKind =
   | 'moon'
   | 'dwarf'
   | 'star'
+  | 'constellation'
   | 'galaxy'
   | 'nebula'
   | 'cluster'
@@ -33,6 +34,8 @@ export interface LabelCandidate {
   alpha: number;
   /** Optional pixel offset of the label from the anchor (e.g. a resolved planet's radius). */
   offsetPx?: number;
+  /** Not tappable (e.g. constellation names): never captures a tap meant for what lies under it. */
+  passive?: boolean;
   /** Distance from the camera in metres (Infinity for stars, galaxies…), for occlusion. */
   distance?: number;
   /**
@@ -164,7 +167,8 @@ export class LabelOverlay {
         }
         const centred = c.along !== undefined;
         const off = centred ? 0 : (c.offsetPx ?? 0) * 0.7 + 7;
-        const w = c.text.length * (c.kind === 'country' ? 8.5 : 7) + (centred ? 4 : 14);
+        const w =
+          c.text.length * (c.kind === 'country' || c.kind === 'constellation' ? 8.5 : 7) + (centred ? 4 : 14);
         let box: { x0: number; y0: number; x1: number; y1: number };
         if (centred) {
           const hw = (Math.abs(Math.cos(angle)) * w + Math.abs(Math.sin(angle)) * 14) / 2;
@@ -175,7 +179,7 @@ export class LabelOverlay {
         if (!selected && placed.some((p) => box.x0 < p.x1 && box.x1 > p.x0 && box.y0 < p.y1 && box.y1 > p.y0))
           continue;
         placed.push(box);
-        this.hitBoxes.push({ id: c.id, ...box, ax: x, ay: y });
+        if (!c.passive) this.hitBoxes.push({ id: c.id, ...box, ax: x, ay: y });
         const entry = this.pool[used++];
         entry.id = c.id;
         const kind = `label label-${c.kind}${selected ? ' label-selected' : ''}`;

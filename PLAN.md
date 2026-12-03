@@ -152,7 +152,7 @@ src/
       every new dataset's licence checked and credited):
   - [x] 1. Stars that move: proper motions + radial velocities (HYG, Gaia DR3
         where available), ±1 Myr time controls with presets, epoch + "Now".
-  - [ ] 2. Constellations: stick figures, IAU boundaries and names, following
+  - [x] 2. Constellations: stick figures, IAU boundaries and names, following
         the moved stars.
   - [ ] 3. Exoplanets (NASA Exoplanet Archive at build): searchable, orbiting
         their host stars, info panels.
@@ -605,3 +605,30 @@ J2000)`; labels, search targets, fly-to, info-panel distances and the
     around AD 11,700 and α Centauri at ~3 ly ~28,000 years from now; the
     fastest star on the sky moves 10–11″/yr; the clock reaches ±1 Myr and
     holds the Solar System; Gaia chunk truncation is detected.
+- **Constellations (Phase 9.2).**
+  - Data: Stellarium's "modern" sky culture (`skycultures/modern/index.json`
+    on GitHub; text and data CC BY-SA 4.0): the 88 IAU figures as polylines of
+    Hipparcos numbers, Latin + English names, and the IAU boundaries (Delporte
+    1930, digitised by P. Barbier) as 781 B1875 edges. The build maps the HIP
+    numbers to `stars.bin` indices and writes `constellations.json`.
+  - Boundaries are precessed B1875 → J2000 with the same rotation
+    astronomy-engine uses in `Constellation()`; edges along a B1875 parallel
+    are densified (1° steps), edges along an hour circle stay as their two
+    ends (great circles, exact as chords). A test checks, edge by edge, that
+    astronomy-engine puts the two named constellations on either side.
+  - Figures are line segments between the catalogue stars, moved on the GPU by
+    the same `position + velocity × years` as the stars: they distort over
+    millennia and show their real depth when you fly away (dimmer there).
+    Boundaries are drawn around the camera and, with the names, fade out over
+    30–400 ly from the Sun, where they stop meaning anything.
+  - Names sit at the mean direction of each figure's stars as seen from the
+    camera (they follow the stars too); they are not tappable, so they never
+    steal a tap from a star or planet.
+  - Layers menu: Earth / Sky / Display sections; "Constellation figures",
+    "Constellation names", "Constellation boundaries" (off by default,
+    remembered).
+  - Found on the way: HYG drops stars with an unusable Hipparcos parallax
+    (`dist = 100000`), which left ~200 naked-eye stars out of the sky
+    (β Phe, α Cam, κ Cas, μ Sgr…) and holes in 7 figures. Stars brighter than
+    V = 7 among them are now kept at a distance estimated from the MK
+    luminosity class (flag bit 3); their info panel says so.

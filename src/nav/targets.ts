@@ -243,6 +243,11 @@ export class TargetRegistry {
       anchorBody: 'sun',
       star: { teff, catalogIndex: i },
       distanceFromEarth: () => distLy() * METERS_PER_LY,
+      ...((cat.flags[i] & 8) !== 0
+        ? {
+            note: 'Its Hipparcos parallax is unusable, so the distance is estimated from the spectral type and brightness.',
+          }
+        : {}),
       facts: {
         ...(named?.d ? { Designation: named.d } : {}),
         ...(named?.s ? { 'Spectral type': named.s } : {}),

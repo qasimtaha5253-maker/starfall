@@ -54,6 +54,13 @@ import { placeFraming, type PlaceKind } from '../search/placeFraming';
 import { StreetViewMode } from '../streetview/StreetViewMode';
 import { IntroFall, START_VIEW } from '../nav/IntroFall';
 import { starPositionAt } from '../data/starMotion';
+import { ConstellationsLayer } from '../layers/stars/ConstellationsLayer';
+import {
+  figureStars,
+  isConstellationData,
+  type Constellation,
+  type ConstellationData,
+} from '../data/constellations';
 
 const IDENTITY3 = new Matrix3();
 const TELEMETRY_INTERVAL = 0.1; // s
@@ -137,6 +144,10 @@ export class Engine {
   readonly streetView: StreetViewMode;
   readonly solarLayer: SolarSystemLayer;
   readonly starsLayer: StarsLayer;
+  /** Constellation figures and IAU boundaries. */
+  readonly constellationsLayer: ConstellationsLayer;
+  /** Constellations with the distinct stars of each figure (for name labels). */
+  private constellations: { list: Constellation[]; stars: Uint32Array[] } | null = null;
   /** 3D close-up of the selected (or approached) star. */
   readonly closeupLayer: CloseupLayer;
   readonly extragalacticLayer: ExtragalacticLayer;
@@ -214,6 +225,7 @@ export class Engine {
       this.quality.tier === 'high' ? 2048 : this.quality.tier === 'medium' ? 1024 : 512,
     );
     this.starsLayer = new StarsLayer();
+    this.constellationsLayer = new ConstellationsLayer();
     this.closeupLayer = new CloseupLayer();
     this.solarLayer = new SolarSystemLayer(
       this.universe,
@@ -321,6 +333,7 @@ export class Engine {
       this.cosmosLayer,
       this.extragalacticLayer,
       this.galaxyLayer,
+      this.constellationsLayer,
       this.starsLayer,
       this.closeupLayer,
       this.solarLayer,
@@ -385,8 +398,24 @@ export class Engine {
       console.warn('Star catalogue unavailable, using a procedural star field', e);
       this.starsLayer.setData(proceduralStars(20_000));
     }
+    void fetch(`${base}data/constellations.json`)
+      .then((r) => (r.ok ? (r.json() as Promise<unknown>) : Promise.reject(r.status)))
+      .then((d) => {
+        if (!isConstellationData(d)) throw new Error('bad constellation file');
+        this.setConstellations(d);
+      })
+      .catch(() => placeholder('Constellations (Stellarium / IAU)'));
     await Promise.all([galaxies, objects]);
     this.resolveCatalogs();
+  }
+
+  private setConstellations(d: ConstellationData): void {
+    const stars = this.stars;
+    this.constellationsLayer.setData(d, stars);
+    this.constellations = {
+      list: d.constellations,
+      stars: stars ? figureStars(d.constellations, stars.count) : [],
+    };
   }
 
   /** Time-lapse rate (simulated seconds per real second; negative runs backwards). Unpauses. */
@@ -629,6 +658,7 @@ export class Engine {
     this.clock.tick(dt);
     this.universe.update(this.clock.astro);
     this.starsLayer.setEpoch(this.clock.years);
+    this.constellationsLayer.setEpoch(this.clock.years);
     this.followStar();
 
     // 2. navigation (anchor frame)
@@ -658,6 +688,9 @@ export class Engine {
       : 1;
     const overlays = useStore.getState().overlays;
     this.earthOverlay.showBorders = overlays.borders;
+    this.constellationsLayer.showLines = overlays.constellationLines;
+    this.constellationsLayer.showBoundaries = overlays.constellationBoundaries;
+    this.constellationsLayer.starFade = this.starsLayer.active ? this.starsLayer.fade : 0;
     this.applyLighting(overlays.realisticLighting, ctx.skyBrightness);
     this.maybeLoadCosmos();
     const closeStar = this.closeupStar();
@@ -1222,6 +1255,7 @@ export class Engine {
     c.distance = Number.POSITIVE_INFINITY;
     c.along = undefined;
     c.surface = false;
+    c.passive = false;
     return c;
   }
 
@@ -1327,6 +1361,34 @@ export class Engine {
         c.rel.copy(rel.applyMatrix3(GAL_TO_ECL));
         c.priority = mag;
         c.alpha = Math.min(1, (limit - mag) / 0.8) * this.starsLayer.fade * daylightFade;
+        out.push(c);
+      }
+    }
+    // Constellation names, centred on each figure as seen from the camera (they follow the moving stars).
+    const cons = this.constellations;
+    if (cons && this.stars && useStore.getState().overlays.constellationNames && daylightFade > 0.01) {
+      const camSun = _labelOrigin.copy(this.camera.galactic).sub(SUN_GALACTIC_LY);
+      const years = this.clock.years;
+      const fade =
+        (this.starsLayer.active ? this.starsLayer.fade : 0) *
+        daylightFade *
+        this.constellationsLayer.boundaryFade;
+      for (let k = 0; k < cons.list.length && fade > 0.01; k++) {
+        const idx = cons.stars[k];
+        if (!idx.length) continue;
+        const dir = _labelDir.set(0, 0, 0);
+        for (const i of idx)
+          dir.add(starPositionAt(this.stars, i, years, _labelDir2).sub(camSun).normalize());
+        if (dir.lengthSq() < 1e-6) continue;
+        const c = this.candidate(n++);
+        c.id = `constellation:${cons.list[k].id}`;
+        c.text = cons.list[k].name;
+        c.kind = 'constellation';
+        c.rel.copy(dir).applyMatrix3(GAL_TO_ECL);
+        c.priority = -5;
+        c.alpha = 0.75 * fade;
+        c.passive = true;
+        c.along = c.rel; // centred on the figure, horizontal
         out.push(c);
       }
     }
