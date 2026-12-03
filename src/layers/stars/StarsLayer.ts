@@ -22,6 +22,8 @@ export interface StarData {
   colors: Float32Array;
   /** bit0 = the Sun (1 per star). */
   flags?: Uint8Array;
+  /** Velocity relative to the Sun, galactic ly per year (3 per star); none = fixed stars. */
+  velocities?: Float32Array;
 }
 
 const _offset = new Vector3();
@@ -30,7 +32,8 @@ const _offset = new Vector3();
  * Star field in the galactic frame (light-years). Each star's apparent
  * magnitude is computed on the GPU from its absolute magnitude and its
  * distance to the camera, so constellations look right from Earth and distort
- * correctly as you fly away.
+ * correctly as you fly away. Stars move with their real space velocities: the
+ * shader places each one at `position + velocity × years since J2000`.
  */
 export class StarsLayer extends Layer {
   readonly name = 'stars';
@@ -41,6 +44,11 @@ export class StarsLayer extends Layer {
   fade = 1;
   /** Number of stars loaded. */
   count = 0;
+
+  /** Epoch of the star positions: years since J2000.0 (negative = the past). */
+  setEpoch(years: number): void {
+    this.material.uniforms.uYears.value = years;
+  }
 
   /** Hides one catalogue star (its close-up is drawn in 3D instead); −1 shows all. */
   setHiddenStar(index: number): void {
@@ -59,6 +67,8 @@ export class StarsLayer extends Layer {
         uSunCut: { value: 0.015 },
         /** Catalogue index whose point is hidden (drawn as a 3D star by the close-up layer), −1 = none. */
         uHideIndex: { value: -1 },
+        /** Years since J2000.0: stars move by velocity × years. */
+        uYears: { value: 0 },
       },
       vertexShader: /* glsl */ `
         ${LOGDEPTH_VERT_PARS}
@@ -66,6 +76,8 @@ export class StarsLayer extends Layer {
         attribute float aAbsMag;
         attribute vec3 aColor;
         attribute float aFlags;
+        attribute vec3 aVel;
+        uniform float uYears;
         uniform float uPixelRatio;
         uniform float uLimitMag;
         uniform float uMinSize;
@@ -75,7 +87,7 @@ export class StarsLayer extends Layer {
         varying vec3 vColor;
         varying float vAlpha;
         void main() {
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vec4 mv = modelViewMatrix * vec4(position + aVel * uYears, 1.0);
           gl_Position = projectionMatrix * mv;
           float dLy = length(mv.xyz);
           float dPc = max(dLy / 3.26156, 1e-12);
@@ -119,6 +131,10 @@ export class StarsLayer extends Layer {
     const flags = new Float32Array(data.absMag.length);
     if (data.flags) for (let i = 0; i < flags.length; i++) flags[i] = data.flags[i];
     g.setAttribute('aFlags', new BufferAttribute(flags, 1));
+    g.setAttribute(
+      'aVel',
+      new BufferAttribute(data.velocities ?? new Float32Array(data.absMag.length * 3), 3),
+    );
     this.count = data.absMag.length;
     this.points = new Points(g, this.material);
     this.points.frustumCulled = false;

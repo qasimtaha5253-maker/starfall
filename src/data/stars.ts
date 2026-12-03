@@ -24,6 +24,8 @@ export interface NamedStar {
 
 export interface StarCatalog extends StarArrays {
   names: NamedStar[];
+  /** Stars whose motion comes from Gaia DR3 (0 if stars-gaia.bin was unavailable). */
+  gaiaStars: number;
 }
 
 let catalogPromise: Promise<StarCatalog> | null = null;
@@ -32,9 +34,11 @@ let catalogPromise: Promise<StarCatalog> | null = null;
 export function loadStarCatalog(): Promise<StarCatalog> {
   if (catalogPromise) return catalogPromise;
   const base = import.meta.env.BASE_URL;
-  const arrays = new Promise<StarArrays>((resolve, reject) => {
+  const arrays = new Promise<StarArrays & { gaiaStars: number }>((resolve, reject) => {
     const worker = new Worker(new URL('./starWorker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (e: MessageEvent<({ ok: true } & StarArrays) | { ok: false; error: string }>) => {
+    worker.onmessage = (
+      e: MessageEvent<({ ok: true; gaiaStars: number } & StarArrays) | { ok: false; error: string }>,
+    ) => {
       worker.terminate();
       if (e.data.ok) resolve(e.data);
       else reject(new Error(e.data.error));
@@ -43,7 +47,10 @@ export function loadStarCatalog(): Promise<StarCatalog> {
       worker.terminate();
       reject(new Error(e.message));
     };
-    worker.postMessage({ url: new URL(`${base}data/stars.bin`, location.href).href });
+    worker.postMessage({
+      url: new URL(`${base}data/stars.bin`, location.href).href,
+      gaiaUrl: new URL(`${base}data/stars-gaia.bin`, location.href).href,
+    });
   });
   const names = fetch(`${base}data/stars.json`).then((r) => (r.ok ? (r.json() as Promise<NamedStar[]>) : []));
   catalogPromise = Promise.all([arrays, names]).then(([a, n]) => ({ ...a, names: n }));

@@ -1,5 +1,6 @@
 import { getEngine } from '../state/engineApi';
 import { useStore } from '../state/store';
+import { TimePill } from './TimeControls';
 
 const MODES = [
   { id: 'orbit', label: 'Orbit' },
@@ -12,6 +13,7 @@ export function ModeSwitcher() {
   const flying = useStore((s) => s.flying);
   return (
     <div className="mode-switcher">
+      <TimePill />
       {flying && (
         <div className="flying glass mono" role="status">
           ➜ {flying}

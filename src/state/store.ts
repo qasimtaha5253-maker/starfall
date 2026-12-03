@@ -23,6 +23,23 @@ export interface Telemetry {
   simTime: number;
 }
 
+/** Simulation clock state published by the engine (~10 Hz). */
+export interface TimeState {
+  /** Simulated time, Unix ms (may be far outside the `Date` range). */
+  simTime: number;
+  /** Simulated seconds per real second (negative = backwards). */
+  rate: number;
+  paused: boolean;
+  /** The Solar System is not at the simulated time (fast playback or beyond its range). */
+  solarHeld: boolean;
+  /** Time the Solar System is shown at, Unix ms. */
+  solarTime: number;
+  /** The clock stopped at the ±1 million-year limit. */
+  atLimit: boolean;
+  /** The real present when this was published, Unix ms. */
+  realTime: number;
+}
+
 export interface TilesAttribution {
   source: 'google' | 'imagery';
   logo: boolean;
@@ -94,6 +111,10 @@ export interface StarfallState {
   setOsmVisible: (v: boolean) => void;
   layersOpen: boolean;
   setLayersOpen: (open: boolean) => void;
+  time: TimeState;
+  setTime: (t: TimeState) => void;
+  timeOpen: boolean;
+  setTimeOpen: (open: boolean) => void;
   /** Street View mode UI state. */
   streetView: StreetViewUi;
   setStreetView: (s: StreetViewUi) => void;
@@ -138,7 +159,7 @@ export const useStore = create<StarfallState>()((set) => ({
   setThrottle: (throttle) => set({ throttle }),
   bookmarksOpen: false,
   setBookmarksOpen: (bookmarksOpen) =>
-    set(bookmarksOpen ? { bookmarksOpen, layersOpen: false } : { bookmarksOpen }),
+    set(bookmarksOpen ? { bookmarksOpen, layersOpen: false, timeOpen: false } : { bookmarksOpen }),
   creditsOpen: false,
   setCreditsOpen: (creditsOpen) => set({ creditsOpen }),
   overlays: loadOverlays(),
@@ -155,7 +176,32 @@ export const useStore = create<StarfallState>()((set) => ({
   osmVisible: false,
   setOsmVisible: (osmVisible) => set((s) => (s.osmVisible === osmVisible ? s : { osmVisible })),
   layersOpen: false,
-  setLayersOpen: (layersOpen) => set(layersOpen ? { layersOpen, bookmarksOpen: false } : { layersOpen }),
+  setLayersOpen: (layersOpen) =>
+    set(layersOpen ? { layersOpen, bookmarksOpen: false, timeOpen: false } : { layersOpen }),
+  time: {
+    simTime: Date.now(),
+    rate: 1,
+    paused: false,
+    solarHeld: false,
+    solarTime: Date.now(),
+    atLimit: false,
+    realTime: Date.now(),
+  },
+  setTime: (time) =>
+    set((s) => {
+      const o = s.time;
+      const same =
+        o.rate === time.rate &&
+        o.paused === time.paused &&
+        o.solarHeld === time.solarHeld &&
+        o.atLimit === time.atLimit &&
+        Math.abs(o.simTime - time.simTime) < 1_000 &&
+        Math.abs(o.solarTime - time.solarTime) < 1_000;
+      return same ? s : { time };
+    }),
+  timeOpen: false,
+  setTimeOpen: (timeOpen) =>
+    set(timeOpen ? { timeOpen, layersOpen: false, bookmarksOpen: false } : { timeOpen }),
   streetView: {
     status: 'off',
     heading: 0,
