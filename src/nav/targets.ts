@@ -1,6 +1,7 @@
 import { Vector3 } from 'three';
 import type { BodyId } from '../data/bodies';
 import type { NamedStar, StarCatalog } from '../data/stars';
+import { starPositionAt } from '../data/starMotion';
 import type { GalaxyRecord } from '../layers/extragalactic/ExtragalacticLayer';
 import type { NotableObject } from '../layers/galaxy/GalaxyLayer';
 import type { Universe } from '../engine/Universe';
@@ -135,6 +136,8 @@ export interface TargetSources {
   stars: StarCatalog | null;
   galaxies: GalaxyRecord[];
   objects: NotableObject[];
+  /** The stars' epoch: years since J2000.0 (stars move with their space velocities). */
+  starYears?: () => number;
 }
 
 /**
@@ -215,11 +218,11 @@ export class TargetRegistry {
     const cat = this.src.stars;
     if (!cat || !(i >= 0 && i < cat.count)) return null;
     const named: NamedStar | undefined = cat.names.find((n) => n.i === i);
-    const gal = new Vector3(cat.positions[i * 3], cat.positions[i * 3 + 1], cat.positions[i * 3 + 2]).add(
-      SUN_GALACTIC_LY,
-    );
-    const pos = galacticLyToEclipticMeters(gal);
-    const distLy = gal.distanceTo(SUN_GALACTIC_LY);
+    // Where the star is at the current epoch (it moves with its space velocity).
+    const years = this.src.starYears ?? (() => 0);
+    const gal = new Vector3();
+    const at = () => starPositionAt(cat, i, years(), gal).add(SUN_GALACTIC_LY);
+    const distLy = () => at().distanceTo(SUN_GALACTIC_LY);
     const absMag = cat.absMag[i];
     const lum = Math.pow(10, -0.4 * (absMag - 4.83));
     // Radius from luminosity and temperature (spectral type when named, else the catalogue colour).
@@ -233,13 +236,13 @@ export class TargetRegistry {
       name: named?.n ?? `HYG star #${i}`,
       type: named ? spectralName(named.s) : 'Star',
       wiki: named ? starWiki(named) : undefined,
-      position: (out = new Vector3()) => out.copy(pos),
+      position: (out = new Vector3()) => galacticLyToEclipticMeters(at(), out),
       radius,
       // Close enough that the star shows as a disc (~1.5° across), not a point.
       viewDistance: Math.max(radius * 40, 0.05 * METERS_PER_AU),
       anchorBody: 'sun',
       star: { teff, catalogIndex: i },
-      distanceFromEarth: () => distLy * METERS_PER_LY,
+      distanceFromEarth: () => distLy() * METERS_PER_LY,
       facts: {
         ...(named?.d ? { Designation: named.d } : {}),
         ...(named?.s ? { 'Spectral type': named.s } : {}),
@@ -248,6 +251,7 @@ export class TargetRegistry {
         Luminosity: `${lum < 10 ? lum.toFixed(2) : Math.round(lum).toLocaleString('en-US')} × Sun (visual)`,
         'Temperature (est.)': `${Math.round(teff / 50) * 50} K`,
         'Radius (est.)': `${(radius / 6.957e8).toFixed(radius < 7e9 ? 2 : 0)} × Sun`,
+        ...motionFacts(cat, i),
       },
     };
   }
@@ -447,5 +451,31 @@ export function placeBasis(p: EarthPlace) {
     east: new Vector3(e[0], e[1], e[2]),
     north: new Vector3(e[3], e[4], e[5]),
     up: new Vector3(e[6], e[7], e[8]),
+  };
+}
+
+/** Proper motion, radial velocity and speed relative to the Sun, from the J2000 catalogue entry. */
+function motionFacts(cat: StarCatalog, i: number): Record<string, string> {
+  const v = cat.velocities;
+  if (!v || i === 0) return {};
+  const r = new Vector3(cat.positions[i * 3], cat.positions[i * 3 + 1], cat.positions[i * 3 + 2]);
+  const vel = new Vector3(v[i * 3], v[i * 3 + 1], v[i * 3 + 2]);
+  const d = r.length();
+  if (!(d > 0) || vel.lengthSq() === 0) return {};
+  const C_KMS = 299_792.458;
+  const radial = vel.dot(r) / d; // ly/yr
+  const tangential = Math.sqrt(Math.max(0, vel.lengthSq() - radial * radial));
+  const pmArcsec = (tangential / d) * (180 / Math.PI) * 3600;
+  const hasRv = (cat.flags[i] & 4) !== 0;
+  const kms = (x: number) => `${(x * C_KMS).toFixed(Math.abs(x * C_KMS) < 10 ? 1 : 0)} km/s`;
+  return {
+    'Proper motion':
+      pmArcsec >= 0.1 ? `${pmArcsec.toFixed(2)}″/yr` : `${(pmArcsec * 1000).toFixed(1)} mas/yr`,
+    ...(hasRv
+      ? {
+          'Radial velocity': `${radial * C_KMS > 0 ? '+' : ''}${kms(radial)} (${radial > 0 ? 'receding' : 'approaching'})`,
+          'Speed vs Sun': kms(vel.length()),
+        }
+      : { 'Speed vs Sun': `${kms(tangential)} across the sky (radial velocity unknown)` }),
   };
 }

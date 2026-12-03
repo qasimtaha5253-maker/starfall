@@ -53,6 +53,7 @@ import { slugify, type ViewState } from '../state/deeplink';
 import { placeFraming, type PlaceKind } from '../search/placeFraming';
 import { StreetViewMode } from '../streetview/StreetViewMode';
 import { IntroFall, START_VIEW } from '../nav/IntroFall';
+import { starPositionAt } from '../data/starMotion';
 
 const IDENTITY3 = new Matrix3();
 const TELEMETRY_INTERVAL = 0.1; // s
@@ -256,6 +257,7 @@ export class Engine {
       get objects() {
         return engine.galaxyLayer?.objects ?? [];
       },
+      starYears: () => engine.clock.years,
     });
     // Any user input cancels a flight cleanly (the camera stays where it is).
     this.input.onAnyInput = () => {
@@ -385,6 +387,30 @@ export class Engine {
     }
     await Promise.all([galaxies, objects]);
     this.resolveCatalogs();
+  }
+
+  /** Time-lapse rate (simulated seconds per real second; negative runs backwards). Unpauses. */
+  setTimeRate(rate: number): void {
+    this.clock.rate = rate;
+    this.clock.paused = false;
+    this.publishTelemetry();
+  }
+
+  setTimePaused(paused: boolean): void {
+    this.clock.paused = paused;
+    this.publishTelemetry();
+  }
+
+  /** Jumps the simulated time (Unix ms, ±1 million years from now). */
+  setSimTime(ms: number): void {
+    this.clock.setMs(ms);
+    this.publishTelemetry();
+  }
+
+  /** Back to the real present at real-time rate. */
+  timeToNow(): void {
+    this.clock.resetToNow();
+    this.publishTelemetry();
   }
 
   /** Start: Earth orbit, 20 000 km above Toronto, looking at Earth. */
@@ -602,6 +628,8 @@ export class Engine {
     // 1. time & universe
     this.clock.tick(dt);
     this.universe.update(this.clock.astro);
+    this.starsLayer.setEpoch(this.clock.years);
+    this.followStar();
 
     // 2. navigation (anchor frame)
     this.nav.terrainHeight = this.earthLayer.terrainHeight;
@@ -802,6 +830,30 @@ export class Engine {
   }
 
   /** Star shown in 3D close-up: the flight's destination, else the selection. */
+  private followed: { id: string; pos: Vector3 } | null = null;
+
+  /**
+   * Stars move with time; near one (within half a light-year of the star you
+   * flew to or selected), the camera rides along with it so it stays in view
+   * while the rest of the sky drifts past.
+   */
+  private followStar(): void {
+    const t = this.closeupStar()?.target;
+    if (!t?.star) {
+      this.followed = null;
+      return;
+    }
+    const pos = t.position(new Vector3());
+    const prev = this.followed?.id === t.id ? this.followed.pos : null;
+    this.followed = { id: t.id, pos };
+    const a = this.camera.anchor;
+    if (!prev || a.body !== 'sun' || a.rotating) return;
+    // Near where the star was last frame (a time jump can move it far in one step).
+    if (this.camera.position.distanceTo(prev) > 0.5 * METERS_PER_LY) return;
+    this.camera.position.add(pos.sub(prev));
+    this.followed.pos = t.position(new Vector3());
+  }
+
   private closeupStar() {
     const fid = this.flight.active ? this.flight.target?.id : undefined;
     const f = fid ? this.focusEntry(fid) : null;
@@ -1262,10 +1314,10 @@ export class Engine {
     if (this.stars && this.starsLayer.active && daylightFade > 0.01) {
       const camSun = this.camera.galactic.clone().sub(SUN_GALACTIC_LY);
       const limit = 1.6 + Math.max(0, Math.log2(50 / this.camera.fovY)) * 1.5;
-      const pos = this.stars.positions;
+      const years = this.clock.years;
       for (const s of this.stars.names) {
         if (s.i === 0) continue;
-        const rel = new Vector3(pos[s.i * 3], pos[s.i * 3 + 1], pos[s.i * 3 + 2]).sub(camSun);
+        const rel = starPositionAt(this.stars, s.i, years).sub(camSun);
         const mag = apparentMagnitude(s.M, rel.length() * METERS_PER_LY);
         if (mag > limit) continue;
         const c = this.candidate(n++);
@@ -1477,6 +1529,16 @@ export class Engine {
       fps,
       layers: this.layered.drawnLayers,
       simTime: this.clock.ms,
+    });
+    const c = this.clock;
+    useStore.getState().setTime({
+      simTime: c.ms,
+      rate: c.rate,
+      paused: c.paused,
+      solarHeld: c.solarHeld,
+      solarTime: c.solarMs,
+      atLimit: c.atLimit,
+      realTime: Date.now(),
     });
     useStore.getState().setAttribution(this.earthLayer.attribution());
     useStore.getState().setOsmVisible(this.earthLabels.osmVisible);

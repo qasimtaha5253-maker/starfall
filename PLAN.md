@@ -150,7 +150,7 @@ src/
 - [ ] **9. Gaia Sky-inspired features** (Gaia Sky is MPL 2.0: ideas reimplemented
       in our own code; any ported file keeps MPL 2.0 + credit in CREDITS.md;
       every new dataset's licence checked and credited):
-  - [ ] 1. Stars that move: proper motions + radial velocities (HYG, Gaia DR3
+  - [x] 1. Stars that move: proper motions + radial velocities (HYG, Gaia DR3
         where available), ±1 Myr time controls with presets, epoch + "Now".
   - [ ] 2. Constellations: stick figures, IAU boundaries and names, following
         the moved stars.
@@ -566,3 +566,42 @@ src/
 - **Cleanup:** "Tour" left the mode switcher (Orbit / Free-flight); the
   altitude / speed / reference / frame / fps readout is a diagnostics aid and
   only appears with `?diag`.
+- **Moving stars and deep time (Phase 9.1).**
+  - Data: `stars.bin` v2 adds each star's space velocity relative to the Sun
+    (galactic, ly/yr; HYG's own vx/vy/vz from Hipparcos / Gliese proper
+    motions and, for ~21k stars, radial velocities) and a "radial velocity
+    known" flag. `stars-gaia.bin` holds Gaia DR3 proper motions and radial
+    velocities for the Hipparcos stars (88.5k stars, 77.5k radial
+    velocities), queried from the ESA Gaia Archive at build time
+    (`hipparcos2_best_neighbour` ⋈ `gaia_source`, in 13 HIP-number chunks
+    because a single query hits the archive's ~60 s limit and comes back
+    truncated; cut-short chunks are detected and never cached). Gaia proper
+    motions are used for G ≥ 5 (brighter stars saturate), Gaia radial
+    velocities wherever present.
+  - Licences: Gaia data are CC BY-NC 3.0 IGO, HYG is CC BY-SA 4.0, so the Gaia
+    values live in their own file with their own credit and are combined in
+    the browser (`src/data/starMotion.ts`, in the star worker). If the
+    archive is down the build warns and the app uses HYG motions only.
+  - Rendering: the star shader draws `position + velocity × (years since
+J2000)`; labels, search targets, fly-to, info-panel distances and the
+    close-up star all use the same moved positions. Motion is linear, as in
+    star atlases and Gaia Sky (Galactic rotation bends paths by ~1° per Myr).
+    Near a star you flew to, the camera rides along with it, also across time
+    jumps.
+  - Clock (`src/engine/time.ts`): float64 Unix ms (`Date` only reaches
+    ±273k years), clamped to ±1 Myr from now (it stops at the limit).
+    Planets and Earth's orientation follow it up to 1 day/s; faster, they hold
+    still so the sky does not strobe, and catch up when the clock slows. They
+    are computed only for 1000 BCE – 5000 CE (astronomy-engine's useful
+    range) and shown at the limit beyond.
+  - UI: a Time button opens a panel (bottom sheet on phones) with the epoch,
+    Past / Future, play / pause, Now, rate presets (real time, 1 day/s,
+    1 yr/s, 100 yr/s, 10k yr/s, 100k yr/s) and a signed-log scrubber over
+    ±1 Myr; a pill above the mode switcher shows the epoch and a Now button
+    whenever the clock is not at the present. Star info panels show proper
+    motion, radial velocity and speed.
+  - Tests: velocities from proper motion + RV match HYG's own; Gaia values
+    replace components independently; Barnard's Star passes at 3.7–3.8 ly
+    around AD 11,700 and α Centauri at ~3 ly ~28,000 years from now; the
+    fastest star on the sky moves 10–11″/yr; the clock reaches ±1 Myr and
+    holds the Solar System; Gaia chunk truncation is detected.

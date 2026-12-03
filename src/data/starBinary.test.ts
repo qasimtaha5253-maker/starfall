@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 import { parseStarBinary, type StarArrays } from './starBinary';
+import { applyGaiaMotion, parseGaiaMotion, starPositionAt } from './starMotion';
 
 const BIN = new URL('../../public/data/stars.bin', import.meta.url);
 
@@ -26,6 +27,59 @@ describe.runIf(existsSync(BIN))('stars.bin', () => {
   });
 
   it('has finite values everywhere', () => {
-    for (let i = 0; i < data.count * 3; i++) expect(Number.isFinite(data.positions[i])).toBe(true);
+    for (let i = 0; i < data.count * 3; i++) {
+      expect(Number.isFinite(data.positions[i])).toBe(true);
+      expect(Number.isFinite(data.velocities[i])).toBe(true);
+    }
+  });
+
+  it('carries space velocities: Sirius moves ~18 km/s, the Sun not at all', () => {
+    expect(data.velocities.slice(0, 3)).toEqual(new Float32Array(3));
+    const kms = Math.hypot(data.velocities[3], data.velocities[4], data.velocities[5]) * 299_792.458;
+    expect(kms).toBeGreaterThan(14);
+    expect(kms).toBeLessThan(22);
+    // Nearly every star has a proper motion; plenty have radial velocities.
+    let moving = 0;
+    let rv = 0;
+    for (let i = 1; i < data.count; i++) {
+      if (data.velocities[i * 3] || data.velocities[i * 3 + 1] || data.velocities[i * 3 + 2]) moving++;
+      if (data.flags[i] & 4) rv++;
+    }
+    expect(moving / data.count).toBeGreaterThan(0.95);
+    expect(rv).toBeGreaterThan(15_000);
+  });
+});
+
+const GAIA = new URL('../../public/data/stars-gaia.bin', import.meta.url);
+
+describe.runIf(existsSync(BIN) && existsSync(GAIA))('stars-gaia.bin (Gaia DR3)', () => {
+  it('fills in radial velocities and keeps every velocity physical', () => {
+    const b = readFileSync(BIN);
+    const g = readFileSync(GAIA);
+    const data = parseStarBinary(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+    const gaia = parseGaiaMotion(g.buffer.slice(g.byteOffset, g.byteOffset + g.byteLength));
+    expect(gaia.count).toBeGreaterThan(50_000);
+    const changed = applyGaiaMotion(data.positions, data.velocities, data.flags, gaia);
+    expect(changed).toBe(gaia.count);
+    let rv = 0;
+    for (let i = 1; i < data.count; i++) {
+      if (data.flags[i] & 4) rv++;
+      const kms =
+        Math.hypot(data.velocities[i * 3], data.velocities[i * 3 + 1], data.velocities[i * 3 + 2]) *
+        299_792.458;
+      expect(Number.isFinite(kms)).toBe(true);
+    }
+    expect(rv).toBeGreaterThan(70_000);
+    // Barnard's Star (HIP 87937) is the fastest-moving star on the sky: ~10.4"/yr.
+    const year = 1;
+    let fastest = 0;
+    for (let i = 1; i < data.count; i++) {
+      const a = starPositionAt(data, i, 0);
+      const c = starPositionAt(data, i, year);
+      const arcsec = (a.angleTo(c) * 180 * 3600) / Math.PI;
+      fastest = Math.max(fastest, arcsec);
+    }
+    expect(fastest).toBeGreaterThan(10);
+    expect(fastest).toBeLessThan(11);
   });
 });

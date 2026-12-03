@@ -1,5 +1,6 @@
 import { useStore, type Overlays } from '../state/store';
 import { shareCurrentView } from './InfoPanel';
+import { TimePanel } from './TimeControls';
 
 const OVERLAY_ITEMS: { key: keyof Overlays; label: string; hint: string; section?: string }[] = [
   { key: 'borders', label: 'Borders', hint: 'Countries, coastlines, provinces' },
@@ -55,6 +56,7 @@ function LayersMenu() {
 export function Toolbar() {
   const bookmarksOpen = useStore((s) => s.bookmarksOpen);
   const layersOpen = useStore((s) => s.layersOpen);
+  const timeOpen = useStore((s) => s.timeOpen);
   const toast = useStore((s) => s.toast);
   const s = useStore.getState();
   return (
@@ -68,6 +70,14 @@ export function Toolbar() {
           onClick={() => s.setLayersOpen(!layersOpen)}
         >
           ◫<span className="tool-label">Layers</span>
+        </button>
+        <button
+          className={`tool glass${timeOpen ? ' active' : ''}`}
+          aria-pressed={timeOpen}
+          title="Time: travel ±1 million years"
+          onClick={() => s.setTimeOpen(!timeOpen)}
+        >
+          ◷<span className="tool-label">Time</span>
         </button>
         <button
           className={`tool glass${bookmarksOpen ? ' active' : ''}`}
@@ -93,6 +103,7 @@ export function Toolbar() {
         </button>
       </nav>
       {layersOpen && <LayersMenu />}
+      {timeOpen && <TimePanel />}
       {toast && (
         <div className="toast glass mono" role="status">
           {toast}

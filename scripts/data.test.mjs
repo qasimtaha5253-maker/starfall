@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mapHubble, nameKey, parseVizierTsv } from './build-galaxies.mjs';
 import { parseMoonElements } from './build-moons.mjs';
+import { parseGaiaChunk } from './build-stars.mjs';
 import { parseCsv, parseCsvLine } from './lib/util.mjs';
 
 describe('galaxy catalogue helpers', () => {
@@ -147,5 +148,27 @@ describe('Natural Earth lines', () => {
     const last = (dec.lonLat.length / 2 - 1) * 2;
     expect(dec.lonLat[last]).toBeCloseTo(10.3, 4);
     expect(dec.lonLat[last + 1]).toBeCloseTo(-5.6, 4);
+  });
+});
+
+describe('Gaia DR3 chunk answers', () => {
+  const rows = (lo, n, step) =>
+    Array.from({ length: n }, (_, k) => `${lo + k * step},${k % 3 ? '' : '12.5'},-3.1,4.2,8.1`).join('\n');
+  it('accepts a full answer, NaN for missing values', () => {
+    const r = parseGaiaChunk(`hip,rv,pmra,pmdec,gmag\n${rows(1, 8000, 1.25)}\n`, 1, 10_000);
+    expect(r).toHaveLength(8000);
+    expect(r[1].rv).toBeNaN();
+    expect(r[0]).toEqual({ hip: 1, rv: 12.5, pmra: -3.1, pmdec: 4.2, g: 8.1 });
+  });
+  it('rejects an error page or an answer cut short by the archive’s time limit', () => {
+    expect(
+      parseGaiaChunk('<VOTABLE><INFO name="QUERY_STATUS" value="ERROR"/></VOTABLE>', 1, 10_000),
+    ).toBeNull();
+    expect(parseGaiaChunk(`hip,rv,pmra,pmdec,gmag\n${rows(1, 6000, 1.25)}\n`, 1, 10_000)).toBeNull();
+  });
+  it('accepts the sparse numbers past the main Hipparcos catalogue', () => {
+    expect(
+      parseGaiaChunk(`hip,rv,pmra,pmdec,gmag\n${rows(120_001, 20, 20)}\n`, 120_001, 120_404),
+    ).toHaveLength(20);
   });
 });
