@@ -64,6 +64,9 @@ import {
   type ExoHost,
   type ExoplanetCatalog,
 } from '../data/exoplanets';
+import { CRAFT_COLORS, SpacecraftLayer } from '../layers/craft/SpacecraftLayer';
+import { isSpacecraftData, spacecraftInfo, type SpacecraftId, type TleRecord } from '../data/spacecraft';
+import type { TleAnswer } from '../../api/tle';
 import {
   figureStars,
   isConstellationData,
@@ -80,6 +83,12 @@ const _labelDir2 = new Vector3();
 const _labelOrigin = new Vector3();
 const _exoPos = new Vector3();
 const _markerPos = new Vector3();
+const _craftPos = new Vector3();
+
+/** NORAD catalogue numbers of the Earth orbiters (for /api/tle answers). */
+const NORAD_IDS: Record<number, SpacecraftId> = { 25544: 'iss', 20580: 'hubble' };
+/** How far from a selected craft the camera keeps riding along with it (m). */
+const CRAFT_FOLLOW_RANGE = 2e6;
 
 export type NavMode = 'orbit' | 'free' | 'streetview';
 
@@ -163,6 +172,13 @@ export class Engine {
   exoplanets: ExoplanetCatalog | null = null;
   private exoTimer = 0;
   private exoNearest: ExoHost | null = null;
+  /** Spacecraft: models, icons and orbits / trajectories. */
+  readonly spacecraftLayer: SpacecraftLayer;
+  /** Settles once the spacecraft file has loaded (or failed to). */
+  readonly spacecraftReady: Promise<void>;
+  private resolveSpacecraft: () => void = () => undefined;
+  /** The craft the camera rides along with, and where it was last frame (anchor frame). */
+  private craftFollow: { id: SpacecraftId; rel: Vector3; anchor: string } | null = null;
   /** 3D close-up of the selected (or approached) star. */
   readonly closeupLayer: CloseupLayer;
   readonly extragalacticLayer: ExtragalacticLayer;
@@ -206,6 +222,7 @@ export class Engine {
   constructor(readonly canvas: HTMLCanvasElement) {
     this.catalogsReady = new Promise((r) => (this.resolveCatalogs = r));
     this.exoplanetsReady = new Promise((r) => (this.resolveExoplanets = r));
+    this.spacecraftReady = new Promise((r) => (this.resolveSpacecraft = r));
     this.renderer = new WebGLRenderer({
       canvas,
       antialias: true,
@@ -261,6 +278,7 @@ export class Engine {
     });
     if (IS_MOBILE) this.earthLayer.tiles.setMemoryBudget('mobile');
     this.earthOverlay = new EarthOverlayLayer();
+    this.spacecraftLayer = new SpacecraftLayer();
     this.earthLabels = new EarthLabels(this.earthLayer);
     this.streetView = new StreetViewMode(this, import.meta.env.VITE_GOOGLE_MAPS_API_KEY || undefined);
     this.layered = new LayeredRenderer(this.renderer);
@@ -292,6 +310,9 @@ export class Engine {
       starYears: () => engine.clock.years,
       get exoplanets() {
         return engine.exoplanets;
+      },
+      get spacecraft() {
+        return engine.spacecraftLayer?.ephemeris ?? null;
       },
     });
     // Any user input cancels a flight cleanly (the camera stays where it is).
@@ -363,6 +384,8 @@ export class Engine {
       this.solarLayer,
       this.earthLayer,
       this.earthOverlay,
+      // Last: drawn over Earth's 3D tiles, hidden behind planets by its own ray tests.
+      this.spacecraftLayer,
     ];
   }
 
@@ -431,6 +454,16 @@ export class Engine {
       })
       .catch(() => placeholder('Exoplanets (NASA Exoplanet Archive)'))
       .finally(() => this.resolveExoplanets());
+    void fetch(`${base}data/spacecraft.json`)
+      .then((r) => (r.ok ? (r.json() as Promise<unknown>) : Promise.reject(r.status)))
+      .then((d) => {
+        if (!isSpacecraftData(d)) throw new Error('bad spacecraft file');
+        this.spacecraftLayer.ephemeris.setData(d);
+        this.focusCache.clear();
+        void this.refreshTle(d.tle);
+      })
+      .catch(() => placeholder('Spacecraft (JPL Horizons, CelesTrak)'))
+      .finally(() => this.resolveSpacecraft());
     void fetch(`${base}data/constellations.json`)
       .then((r) => (r.ok ? (r.json() as Promise<unknown>) : Promise.reject(r.status)))
       .then((d) => {
@@ -440,6 +473,31 @@ export class Engine {
       .catch(() => placeholder('Constellations (Stellarium / IAU)'));
     await Promise.all([galaxies, objects]);
     this.resolveCatalogs();
+  }
+
+  /**
+   * Orbital elements in the build are as old as the deployment; ISS positions
+   * drift by kilometres a day, so fresher ones come from /api/tle (CelesTrak,
+   * cached by the CDN for two hours).
+   */
+  private async refreshTle(built: TleRecord[]): Promise<void> {
+    const eph = this.spacecraftLayer.ephemeris;
+    const ages = built.map((r) => eph.orbiter(r.id)?.epochJd ?? 0);
+    const newest = ages.length ? Math.max(...ages) : 0;
+    if (Date.now() / 86_400_000 + 2440587.5 - newest < 0.25) return;
+    try {
+      const res = await fetch('/api/tle');
+      if (!res.ok) return;
+      const a = (await res.json()) as TleAnswer;
+      const records: TleRecord[] = [];
+      for (const t of a.tle ?? []) {
+        const id = NORAD_IDS[t.norad];
+        if (id) records.push({ id, norad: t.norad, name: t.name, l1: t.l1, l2: t.l2 });
+      }
+      if (eph.mergeTle(records)) this.focusCache.clear();
+    } catch {
+      /* keep the built-in elements */
+    }
   }
 
   private setConstellations(d: ConstellationData): void {
@@ -690,9 +748,14 @@ export class Engine {
     // 1. time & universe
     this.clock.tick(dt);
     this.universe.update(this.clock.astro);
+    // Navigation below converts this frame's positions into the anchor frame:
+    // the cached anchor origin must already be this frame's (Earth moves
+    // ~3 km per frame, which matters next to a spacecraft).
+    this.camera.updateDerived(this.universe);
     this.starsLayer.setEpoch(this.clock.years);
     this.constellationsLayer.setEpoch(this.clock.years);
     this.followStar();
+    this.followCraft();
 
     // 2. navigation (anchor frame)
     this.nav.terrainHeight = this.earthLayer.terrainHeight;
@@ -723,6 +786,9 @@ export class Engine {
     this.earthOverlay.showBorders = overlays.borders;
     this.constellationsLayer.showLines = overlays.constellationLines;
     this.constellationsLayer.showBoundaries = overlays.constellationBoundaries;
+    this.spacecraftLayer.showCraft = overlays.spacecraft;
+    this.spacecraftLayer.showPaths = overlays.spacecraftPaths;
+    this.spacecraftLayer.focusId = this.craftFocusId();
     this.constellationsLayer.starFade = this.starsLayer.active ? this.starsLayer.fade : 0;
     this.applyLighting(overlays.realisticLighting, ctx.skyBrightness);
     this.maybeLoadCosmos();
@@ -875,6 +941,7 @@ export class Engine {
     } else if (t.kind === 'object' || t.kind === 'sky') minDist = () => Math.max(t.radius * 1.2, 1e9);
     else if (t.kind === 'smallbody') minDist = () => Math.max(t.radius * 4, 2e6);
     else if (t.kind === 'exoplanet') minDist = () => t.radius * 2.2;
+    else if (t.kind === 'spacecraft') minDist = () => t.radius * 1.4;
     else return null;
     return {
       id: t.id,
@@ -920,6 +987,43 @@ export class Engine {
     if (this.camera.position.distanceTo(prev) > 0.5 * METERS_PER_LY) return;
     this.camera.position.add(pos.sub(prev));
     this.followed.pos = t.position(new Vector3());
+  }
+
+  /** The spacecraft being flown to, else the selected one. */
+  private craftFocusId(): SpacecraftId | null {
+    const id = (this.flight.active ? this.flight.target?.id : null) ?? useStore.getState().selection;
+    return id?.startsWith('craft:') && spacecraftInfo(id.slice(6)) ? (id.slice(6) as SpacecraftId) : null;
+  }
+
+  /**
+   * Spacecraft move fast (the ISS at 7.7 km/s): once you are near the one
+   * you selected or flew to, the camera rides along with it, keeping its
+   * offset in the current anchor frame (Earth or the Sun), like followStar.
+   */
+  private followCraft(): void {
+    // Tracked during flights too (the flight itself aims at the moving craft), so
+    // the first frame after arrival already knows where the craft was a frame ago.
+    const id = this.craftFocusId();
+    const earth = this.universe.get('earth');
+    if (!id || !this.spacecraftLayer.ephemeris.position(id, this.clock.astro, earth, _craftPos)) {
+      this.craftFollow = null;
+      return;
+    }
+    const a = this.camera.anchor;
+    const body = this.universe.get(a.body);
+    const rel = _craftPos.sub(body.position);
+    if (a.rotating) rel.applyMatrix3(body.inverseRotation);
+    const key = `${a.body}/${a.rotating}`;
+    const prev = this.craftFollow;
+    if (
+      !this.flight.active &&
+      prev &&
+      prev.id === id &&
+      prev.anchor === key &&
+      this.camera.position.distanceTo(prev.rel) < CRAFT_FOLLOW_RANGE
+    )
+      this.camera.position.add(_markerPos.copy(rel).sub(prev.rel));
+    this.craftFollow = { id, rel: rel.clone(), anchor: key };
   }
 
   private closeupStar() {
@@ -1113,7 +1217,16 @@ export class Engine {
     const selection = useStore.getState().selection;
     const target =
       selection && !selection.startsWith('place:') && !selection.startsWith('view:') ? selection : undefined;
-    if (cam.relativeTo(this.universe, earth, new Vector3()).length() < earth.radius + 40_000_000) {
+    // Near a spacecraft the link follows the craft (it moves), not a place over the Earth.
+    const craftId = target?.startsWith('craft:') ? (target.slice(6) as SpacecraftId) : null;
+    const nearCraft =
+      craftId !== null &&
+      !!this.spacecraftLayer.state(craftId)?.available &&
+      this.spacecraftLayer.state(craftId)!.distance < CRAFT_FOLLOW_RANGE;
+    if (
+      !nearCraft &&
+      cam.relativeTo(this.universe, earth, new Vector3()).length() < earth.radius + 40_000_000
+    ) {
       const g = ecefToGeodetic(cam.ecef);
       const { heading, pitch } = this.headingPitch();
       return { frame: 'earth', lat: g.lat, lon: g.lon, alt: Math.max(1, g.height), heading, pitch, target };
@@ -1159,8 +1272,12 @@ export class Engine {
 
   /** Starts a cinematic flight to a target id or target. Returns false if unknown. */
   flyTo(idOrTarget: string | Target, opts: { duration?: number; onArrive?: () => void } = {}): boolean {
-    const target = typeof idOrTarget === 'string' ? this.targets.resolve(idOrTarget) : idOrTarget;
+    let target = typeof idOrTarget === 'string' ? this.targets.resolve(idOrTarget) : idOrTarget;
     if (!target) return false;
+    // Spacecraft are wide for their size: on a portrait screen, back off so the whole craft fits across.
+    const aspect = this.width / Math.max(this.height, 1);
+    if (typeof idOrTarget === 'string' && target.kind === 'spacecraft' && aspect < 1)
+      target = { ...target, viewDistance: target.viewDistance / Math.max(aspect, 0.45) };
     if (this.mode === 'free') this.setMode('orbit');
     this.orbit.stop();
     this.free.stop();
@@ -1334,6 +1451,7 @@ export class Engine {
     c.along = undefined;
     c.surface = false;
     c.passive = false;
+    c.color = undefined;
     return c;
   }
 
@@ -1533,6 +1651,24 @@ export class Engine {
           c.alpha = daylightFade;
           out.push(c);
         }
+      }
+    }
+    // Spacecraft (icons are drawn by the layer; labels here).
+    if (this.spacecraftLayer.active) {
+      for (const cr of this.spacecraftLayer.crafts) {
+        const st = cr.state;
+        if (!st.available || st.visibility < 0.02 || st.radiusPx > 260) continue;
+        const c = this.candidate(n++);
+        c.id = `craft:${cr.info.id}`;
+        c.text = cr.info.label;
+        c.kind = 'spacecraft';
+        c.rel.copy(st.rel);
+        c.priority = -35;
+        c.alpha = st.visibility;
+        c.offsetPx = Math.max(9, st.radiusPx);
+        c.distance = st.distance;
+        c.color = CRAFT_COLORS[cr.info.id];
+        out.push(c);
       }
     }
     // Galaxies (extragalactic frame, Mly)

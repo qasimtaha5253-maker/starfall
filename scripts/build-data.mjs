@@ -10,6 +10,7 @@ import { buildAsteroids } from './build-asteroids.mjs';
 import { buildMoons } from './build-moons.mjs';
 import { buildEarth } from './build-earth.mjs';
 import { buildCosmos } from './build-cosmos.mjs';
+import { buildSpacecraft } from './build-spacecraft.mjs';
 import { writeManifest } from './manifest.mjs';
 import { CACHE, log, warn, warnings } from './lib/util.mjs';
 
@@ -35,6 +36,7 @@ await step('asteroids', buildAsteroids);
 await step('moons', buildMoons);
 await step('earth', buildEarth);
 await step('cosmos', buildCosmos);
+await step('spacecraft', buildSpacecraft);
 await writeManifest({ sources });
 
 if (warnings.length) {

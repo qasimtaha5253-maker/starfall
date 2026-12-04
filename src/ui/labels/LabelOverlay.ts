@@ -8,6 +8,7 @@ export type LabelKind =
   | 'star'
   | 'constellation'
   | 'exoplanet'
+  | 'spacecraft'
   | 'galaxy'
   | 'nebula'
   | 'cluster'
@@ -46,6 +47,8 @@ export interface LabelCandidate {
   along?: Vector3;
   /** Sits on Earth's surface (does its own horizon test; skip Earth as an occluder). */
   surface?: boolean;
+  /** Text colour overriding the kind's (e.g. each spacecraft's own). */
+  color?: string;
 }
 
 interface LabelEl {
@@ -56,6 +59,7 @@ interface LabelEl {
   lastTransform: string;
   lastOpacity: string;
   lastKind: string;
+  lastColor: string;
 }
 
 const MAX_LABELS = 64;
@@ -103,6 +107,7 @@ export class LabelOverlay {
         lastTransform: '',
         lastOpacity: '0',
         lastKind: '',
+        lastColor: '',
       };
       this.root.appendChild(el);
       this.pool.push(entry);
@@ -191,6 +196,11 @@ export class LabelOverlay {
         if (entry.lastText !== c.text) {
           entry.text.textContent = c.text;
           entry.lastText = c.text;
+        }
+        const color = c.color ?? '';
+        if (entry.lastColor !== color) {
+          entry.el.style.color = color;
+          entry.lastColor = color;
         }
         const tr = centred
           ? `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) rotate(${((angle * 180) / Math.PI).toFixed(1)}deg) translate(-50%, 0)`

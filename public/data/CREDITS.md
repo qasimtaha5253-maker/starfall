@@ -40,6 +40,8 @@ shared under the same CC BY-SA 3.0 IGO licence.
 | Notable objects (`data/objects.json`) | Curated list (`scripts/data-notable-objects.mjs`); positions and sizes refined from OpenNGC where available | Facts / CC BY-SA 4.0 (OpenNGC) |
 | Asteroids, trans-Neptunian objects and Trojans (`data/asteroids.bin`) | JPL Small-Body Database query API (<https://ssd-api.jpl.nasa.gov/sbdb_query.api>): the 40 000 brightest numbered and unnumbered asteroids by absolute magnitude H (osculating elements). Courtesy NASA/JPL-Caltech. | Public (U.S. Government work, NASA/JPL) |
 | Moon orbits (`data/moons.json`) | JPL Solar System Dynamics — Planetary Satellite Mean Elements (<https://ssd.jpl.nasa.gov/sats/elem/>). Courtesy NASA/JPL-Caltech. | Public (U.S. Government work, NASA/JPL) |
+| Spacecraft trajectories (`data/spacecraft.json`): JWST, Gaia, Voyager 1 and Voyager 2 | JPL Horizons system (<https://ssd.jpl.nasa.gov/horizons/>, Giorgini et al. 1996), state vectors queried at build time through the Horizons API and thinned with cubic Hermite interpolation; near each Voyager flyby the path is tied to the planet using Horizons' planet-centred vectors. The trajectories themselves are the mission teams' reconstructions and predictions as served by Horizons (JWST: NASA GSFC / STScI; Gaia: ESA; Voyagers: NASA/JPL). Courtesy NASA/JPL-Caltech. | Public (U.S. Government work, NASA/JPL) |
+| ISS and Hubble orbits (`data/spacecraft.json`, refreshed live through `/api/tle`) | Two-line element sets from CelesTrak (Dr T. S. Kelso, <https://celestrak.org>), derived from US Space Force public catalogue data (Space-Track.org); propagated in the browser with SGP4 | Free to use with credit to CelesTrak |
 | Coastlines, country and province borders (`data/earth-lines.bin`); country, province and city labels (`data/earth-labels.json`) | Natural Earth (naturalearthdata.com, via the nvkelso/natural-earth-vector GitHub mirror): 1:50m coastline and countries, 1:10m boundary lines, admin-1 label points and populated places. Made with Natural Earth. | Public domain |
 | Milky Way spiral arms (exterior model) | Logarithmic-spiral fits from Reid et al. (2014, ApJ 783, 130), Table 2 | Published parameters; attribution given |
 | Planet, Moon and Sun positions | astronomy-engine (Don Cross) | MIT |
@@ -55,6 +57,7 @@ shared under the same CC BY-SA 3.0 IGO licence.
 | Google Places API (New) — Autocomplete, Place Details, Text Search | Earth place, street and address search (via `/api/places`) | Google Maps Platform Terms; "Google Maps" attribution shown with results |
 | OpenStreetMap Nominatim | Fallback place search when Google is not configured | © OpenStreetMap contributors, ODbL; Nominatim usage policy (≤ 1 request/s) |
 | CDS Sesame name resolver (SIMBAD, NED, VizieR) | Finding any named star, nebula, cluster or galaxy | "This research has made use of the SIMBAD database and the Sesame name resolver, operated at CDS, Strasbourg, France." "This research has made use of the NASA/IPAC Extragalactic Database (NED), which is funded by NASA and operated by the California Institute of Technology." |
+| CelesTrak GP element sets | Current ISS and Hubble orbits (via `/api/tle`, cached two hours) | Credit: CelesTrak (Dr T. S. Kelso) |
 | JPL Small-Body Database API | Asteroid and comet search, orbits and physical data (via `/api/sbdb`) | Courtesy NASA/JPL-Caltech (public) |
 | OpenFreeMap vector tiles (OpenMapTiles schema) | Street and neighbourhood names near the ground | Data © OpenStreetMap contributors (ODbL); tiles by OpenFreeMap, © OpenMapTiles. Attribution shown in-app while these labels are visible |
 | Wikipedia REST API | Info panel summaries and thumbnails | Text CC BY-SA 4.0 (linked to the article); images under their own licences |
@@ -65,3 +68,4 @@ shared under the same CC BY-SA 3.0 IGO licence.
 | --- | --- |
 | Draco decoder (`draco/`) — Google Draco via three.js | Apache 2.0 |
 | three.js, 3d-tiles-renderer, postprocessing, astronomy-engine, React, Zustand, Fuse.js | MIT |
+| satellite.js (SGP4/SDP4 propagation, shashwatak/satellite-js) | MIT |

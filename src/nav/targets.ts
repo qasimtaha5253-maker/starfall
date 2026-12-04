@@ -21,6 +21,13 @@ import {
   type ExoPlanet,
   type ExoplanetCatalog,
 } from '../data/exoplanets';
+import {
+  orbitSummary,
+  segmentAt,
+  spacecraftInfo,
+  type SpacecraftEphemeris,
+  type SpacecraftId,
+} from '../data/spacecraft';
 import type { GalaxyRecord } from '../layers/extragalactic/ExtragalacticLayer';
 import type { NotableObject } from '../layers/galaxy/GalaxyLayer';
 import type { Universe } from '../engine/Universe';
@@ -42,7 +49,16 @@ import {
 } from '../layers/closeup/starPhysics';
 
 export type TargetKind =
-  'body' | 'star' | 'galaxy' | 'object' | 'place' | 'smallbody' | 'sky' | 'structure' | 'exoplanet';
+  | 'body'
+  | 'star'
+  | 'galaxy'
+  | 'object'
+  | 'place'
+  | 'smallbody'
+  | 'sky'
+  | 'structure'
+  | 'exoplanet'
+  | 'spacecraft';
 
 /** A geodetic Earth view (deep links, places search, tours). */
 export interface EarthPlace {
@@ -164,6 +180,8 @@ export interface TargetSources {
   starYears?: () => number;
   /** NASA Exoplanet Archive systems, once loaded. */
   exoplanets?: ExoplanetCatalog | null;
+  /** Spacecraft trajectories and element sets, once loaded. */
+  spacecraft?: SpacecraftEphemeris | null;
 }
 
 /**
@@ -212,9 +230,84 @@ export class TargetRegistry {
         return structureTarget(id);
       case 'exo':
         return this.exo(rest);
+      case 'craft':
+        return this.craft(rest);
       default:
         return null;
     }
+  }
+
+  /** "craft:iss", "craft:voyager-1"… */
+  private craft(rest: string): Target | null {
+    const info = spacecraftInfo(rest);
+    const eph = this.src.spacecraft;
+    const u = this.src.universe;
+    if (!info || !eph?.has(info.id) || !u.time) return null;
+    const id = info.id as SpacecraftId;
+    const position = (out = new Vector3()) => {
+      eph.positionOrNearest(id, u.time!, u.get('earth'), out);
+      return out;
+    };
+    const facts: Record<string, string> = { ...info.facts };
+    const here = new Vector3();
+    const vel = new Vector3();
+    const now = eph.position(id, u.time, u.get('earth'), here, vel);
+    const o = eph.orbiter(id);
+    const fmtDate = (d: Date) =>
+      d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+    let note = info.note ? `${info.note} ` : '';
+    if (o) {
+      const orb = orbitSummary(o);
+      facts.Orbit = `${Math.round(orb.perigeeKm)}–${Math.round(orb.apogeeKm)} km above Earth`;
+      facts['Orbital period'] = `${orb.periodMin.toFixed(1)} min`;
+      facts.Inclination = `${orb.inclinationDeg.toFixed(1)}°`;
+      facts.Speed = `${orb.speedKmS.toFixed(2)} km/s`;
+      const epoch = new Date((o.epochJd - 2440587.5) * 86_400_000);
+      note += `Position from CelesTrak's orbital elements of ${fmtDate(epoch)}, propagated with SGP4; shown within 45 days of that date.`;
+    } else {
+      const cov = eph.coverage(id);
+      if (now) {
+        const sunDist = here.length();
+        if (sunDist > 3 * METERS_PER_AU)
+          facts['Distance from the Sun'] = `${fmtSig(sunDist / METERS_PER_AU)} AU`;
+        // Velocity is relative to the segment's centre (Gaia's later path is heliocentric).
+        const tr = eph.track(id);
+        const centre = tr ? segmentAt(tr, u.time.tt)?.c : undefined;
+        facts.Speed = `${fmtSig(vel.length() / 1000)} km/s (relative to ${centre === 'earth' ? 'Earth' : 'the Sun'})`;
+      }
+      if (cov) note += `Trajectory from JPL Horizons, ${cov[0].getUTCFullYear()}–${cov[1].getUTCFullYear()}.`;
+    }
+    if (!now) note += ' Not shown at the date you are viewing: there is no position for it then.';
+    // Orbiters: arrive from the sunlit side, looking a little toward Earth.
+    // Others: from about 55° off the Sun line so the model's shape shows.
+    const toEarth = u.get('earth').position.clone().sub(here).normalize();
+    const antiSun = here.clone().normalize();
+    let arrival: Vector3;
+    if (o) arrival = antiSun.multiplyScalar(0.55).addScaledVector(toEarth, 0.45).normalize();
+    else {
+      const north = new Vector3(0, 0, 1).addScaledVector(antiSun, -antiSun.z);
+      if (north.lengthSq() < 1e-6) north.set(1, 0, 0);
+      north.normalize();
+      // Camera on the cold side for the L2 telescopes, else on the sunlit side.
+      const side = id === 'jwst' || id === 'gaia' ? antiSun.clone() : antiSun.clone().negate();
+      const offset = side.multiplyScalar(Math.cos(0.96)).addScaledVector(north, Math.sin(0.96));
+      arrival = offset.negate();
+    }
+    return {
+      id: `craft:${id}`,
+      kind: 'spacecraft',
+      name: info.name,
+      type: info.type,
+      wiki: info.wiki,
+      position,
+      radius: info.radius,
+      viewDistance: info.radius * 3.4,
+      anchorBody: id === 'voyager-1' || id === 'voyager-2' ? 'sun' : 'earth',
+      arrivalDirection: arrival,
+      distanceFromEarth: () => position(new Vector3()).distanceTo(u.get('earth').position),
+      facts,
+      note: note.trim(),
+    };
   }
 
   private body(id: BodyId): Target | null {

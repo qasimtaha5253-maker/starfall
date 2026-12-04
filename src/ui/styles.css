@@ -211,6 +211,16 @@ body {
   display: none;
 }
 
+/* Spacecraft: the layer draws an icon at the anchor; the label sits beside it. */
+.label-spacecraft {
+  font-weight: 500;
+  letter-spacing: 0.03em;
+}
+
+.label-spacecraft i {
+  display: none;
+}
+
 .hud-note {
   color: var(--hud-dim);
   font-size: 0.85em;

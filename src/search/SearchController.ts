@@ -10,6 +10,7 @@ import type { Engine } from '../engine/Engine';
 import type { SbdbResponse } from '../../api/sbdb';
 import { formatDistanceString, METERS_PER_LY, METERS_PER_MLY, METERS_PER_PC } from '../engine/units';
 import { exoHostId, exoPlanetId, hostAliases, planetAliases } from '../data/exoplanets';
+import { SPACECRAFT } from '../data/spacecraft';
 import { placeSpec } from '../nav/targets';
 import {
   autocompletePlaces,
@@ -132,7 +133,8 @@ export class SearchController {
 
   private ensureIndex(): Fuse<LocalEntry> {
     const e = this.engine;
-    const sig = `${e.stars?.names.length ?? 0}/${e.extragalacticLayer.galaxies.length}/${e.galaxyLayer.objects.length}/${e.exoplanets?.hosts.length ?? 0}`;
+    const craft = SPACECRAFT.filter((c) => e.spacecraftLayer.ephemeris.has(c.id));
+    const sig = `${e.stars?.names.length ?? 0}/${e.extragalacticLayer.galaxies.length}/${e.galaxyLayer.objects.length}/${e.exoplanets?.hosts.length ?? 0}/${craft.length}`;
     if (this.fuse && sig === this.indexSignature) return this.fuse;
     const entries: LocalEntry[] = [];
     for (const b of e.universe.bodies) {
@@ -152,6 +154,16 @@ export class SearchController {
                 ? 'Dwarf planet'
                 : 'Planet',
         subtitle: def.kind === 'moon' ? `Moon of ${parent}` : def.id === 'sun' ? 'Our star' : undefined,
+      });
+    }
+    for (const c of craft) {
+      entries.push({
+        id: `craft:${c.id}`,
+        title: c.name,
+        aliases: c.aliases,
+        group: 'solar',
+        tag: 'Spacecraft',
+        subtitle: c.blurb,
       });
     }
     for (const s of e.stars?.names ?? []) {
