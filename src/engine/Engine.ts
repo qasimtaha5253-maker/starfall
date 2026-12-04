@@ -42,7 +42,7 @@ import type { MoonElements } from './Universe';
 import { LabelOverlay, type LabelCandidate, type LabelKind } from '../ui/labels/LabelOverlay';
 import { ECL_TO_GAL, GAL_TO_ECL, SUN_GALACTIC_LY, galacticLyToEclipticMeters } from './frames';
 import { apparentMagnitude } from './photometry';
-import { METERS_PER_KM, METERS_PER_LY } from './units';
+import { METERS_PER_AU, METERS_PER_KM, METERS_PER_LY } from './units';
 import { PostFX } from './PostFX';
 import { setMaxAnisotropy, setTextureBudget } from '../data/assets';
 import type { SmallBody } from '../../api/sbdb';
@@ -55,6 +55,15 @@ import { StreetViewMode } from '../streetview/StreetViewMode';
 import { IntroFall, START_VIEW } from '../nav/IntroFall';
 import { starPositionAt } from '../data/starMotion';
 import { ConstellationsLayer } from '../layers/stars/ConstellationsLayer';
+import { ExoplanetLayer } from '../layers/exo/ExoplanetLayer';
+import {
+  exoHostId,
+  exoPlanetId,
+  isExoplanetCatalog,
+  semiMajorAxisAU,
+  type ExoHost,
+  type ExoplanetCatalog,
+} from '../data/exoplanets';
 import {
   figureStars,
   isConstellationData,
@@ -69,6 +78,7 @@ const _skyRel = new Vector3();
 const _skyCorner = new Vector3();
 const _labelDir2 = new Vector3();
 const _labelOrigin = new Vector3();
+const _exoPos = new Vector3();
 const _markerPos = new Vector3();
 
 export type NavMode = 'orbit' | 'free' | 'streetview';
@@ -148,6 +158,11 @@ export class Engine {
   readonly constellationsLayer: ConstellationsLayer;
   /** Constellations with the distinct stars of each figure (for name labels). */
   private constellations: { list: Constellation[]; stars: Uint32Array[] } | null = null;
+  /** The planetary system of the exoplanet host in view. */
+  readonly exoplanetLayer: ExoplanetLayer;
+  exoplanets: ExoplanetCatalog | null = null;
+  private exoTimer = 0;
+  private exoNearest: ExoHost | null = null;
   /** 3D close-up of the selected (or approached) star. */
   readonly closeupLayer: CloseupLayer;
   readonly extragalacticLayer: ExtragalacticLayer;
@@ -161,6 +176,9 @@ export class Engine {
   /** Resolves once stars, galaxies and objects are loaded (deep links wait for it). */
   readonly catalogsReady: Promise<void>;
   private resolveCatalogs: () => void = () => undefined;
+  /** Settles once the exoplanet file has loaded (or failed to). */
+  readonly exoplanetsReady: Promise<void>;
+  private resolveExoplanets: () => void = () => undefined;
   /** Run-time targets that get an on-screen marker label (search results). */
   private readonly markers = new Map<string, LabelKind>();
   private groundProbeTimer = 0;
@@ -187,6 +205,7 @@ export class Engine {
 
   constructor(readonly canvas: HTMLCanvasElement) {
     this.catalogsReady = new Promise((r) => (this.resolveCatalogs = r));
+    this.exoplanetsReady = new Promise((r) => (this.resolveExoplanets = r));
     this.renderer = new WebGLRenderer({
       canvas,
       antialias: true,
@@ -227,6 +246,7 @@ export class Engine {
     this.starsLayer = new StarsLayer();
     this.constellationsLayer = new ConstellationsLayer();
     this.closeupLayer = new CloseupLayer();
+    this.exoplanetLayer = new ExoplanetLayer();
     this.solarLayer = new SolarSystemLayer(
       this.universe,
       this.quality.sphereSegments,
@@ -270,6 +290,9 @@ export class Engine {
         return engine.galaxyLayer?.objects ?? [];
       },
       starYears: () => engine.clock.years,
+      get exoplanets() {
+        return engine.exoplanets;
+      },
     });
     // Any user input cancels a flight cleanly (the camera stays where it is).
     this.input.onAnyInput = () => {
@@ -336,6 +359,7 @@ export class Engine {
       this.constellationsLayer,
       this.starsLayer,
       this.closeupLayer,
+      this.exoplanetLayer,
       this.solarLayer,
       this.earthLayer,
       this.earthOverlay,
@@ -398,6 +422,15 @@ export class Engine {
       console.warn('Star catalogue unavailable, using a procedural star field', e);
       this.starsLayer.setData(proceduralStars(20_000));
     }
+    void fetch(`${base}data/exoplanets.json`)
+      .then((r) => (r.ok ? (r.json() as Promise<unknown>) : Promise.reject(r.status)))
+      .then((d) => {
+        if (!isExoplanetCatalog(d)) throw new Error('bad exoplanet file');
+        this.exoplanets = d;
+        this.focusCache.clear();
+      })
+      .catch(() => placeholder('Exoplanets (NASA Exoplanet Archive)'))
+      .finally(() => this.resolveExoplanets());
     void fetch(`${base}data/constellations.json`)
       .then((r) => (r.ok ? (r.json() as Promise<unknown>) : Promise.reject(r.status)))
       .then((d) => {
@@ -693,6 +726,7 @@ export class Engine {
     this.constellationsLayer.starFade = this.starsLayer.active ? this.starsLayer.fade : 0;
     this.applyLighting(overlays.realisticLighting, ctx.skyBrightness);
     this.maybeLoadCosmos();
+    this.updateExoSystem(dt);
     const closeStar = this.closeupStar();
     this.closeupLayer.setFocus(closeStar?.star ?? null);
     for (const l of this.layers) l.update(ctx);
@@ -840,6 +874,7 @@ export class Engine {
       };
     } else if (t.kind === 'object' || t.kind === 'sky') minDist = () => Math.max(t.radius * 1.2, 1e9);
     else if (t.kind === 'smallbody') minDist = () => Math.max(t.radius * 4, 2e6);
+    else if (t.kind === 'exoplanet') minDist = () => t.radius * 2.2;
     else return null;
     return {
       id: t.id,
@@ -893,7 +928,50 @@ export class Engine {
     if (f?.star) return f;
     const sel = useStore.getState().selection;
     const s = sel ? this.focusEntry(sel) : null;
-    return s?.star ? s : null;
+    if (s?.star) return s;
+    // An exoplanet (or its system) in view: its star, even when it is too faint for the catalogue.
+    const host = this.exoplanetLayer.system;
+    if (host && this.exoplanetLayer.active) {
+      const h = this.focusEntry(exoHostId(host));
+      if (h.star) return h;
+    }
+    return null;
+  }
+
+  /** The exoplanet system to draw: the selected / flown-to one, else the nearest within reach. */
+  private updateExoSystem(dt: number): void {
+    const cat = this.exoplanets;
+    if (!cat) return;
+    const hostOf = (id: string | null | undefined) => {
+      if (!id?.startsWith('exo:')) return null;
+      const t = this.focusEntry(id).target;
+      const hid = t?.host ?? t?.id;
+      return hid ? this.targets.exoHost(hid.slice(4)) : null;
+    };
+    let host =
+      hostOf(this.flight.active ? this.flight.target?.id : null) ?? hostOf(useStore.getState().selection);
+    if (!host) {
+      this.exoTimer -= dt;
+      if (this.exoTimer <= 0) {
+        this.exoTimer = 0.5;
+        this.exoNearest = null;
+        // Only systems the camera is plausibly near: far from the Sun, or a close neighbour.
+        let best = Infinity;
+        const cam = this.camera.helio;
+        for (const h of cat.hosts) {
+          const reach =
+            ExoplanetLayer.reachAU(Math.max(...h.p.map((p) => semiMajorAxisAU(p, h) ?? 0))) * METERS_PER_AU;
+          const d = this.targets.exoHostPosition(h, _exoPos).distanceTo(cam);
+          if (d < reach && d < best) {
+            best = d;
+            this.exoNearest = h;
+          }
+        }
+      }
+      host = this.exoNearest;
+    }
+    this.exoplanetLayer.setSystem(host);
+    if (host) this.exoplanetLayer.setHostPosition(this.targets.exoHostPosition(host, _exoPos));
   }
 
   /** Selects an object by id (opens the info panel). */
@@ -1277,6 +1355,24 @@ export class Engine {
         b: cf.radius,
       });
     }
+    // Planets of the exoplanet system in view.
+    const exo = this.exoplanetLayer;
+    if (exo.system && exo.active) {
+      const host = exo.system;
+      exo.planetPositions().forEach((pv, k) => {
+        const p = host.p[k];
+        if (!p) return;
+        const r = pv.radiusAU * METERS_PER_AU;
+        if ((r / Math.max(pv.rel.length() * METERS_PER_AU, 1)) * this.height < 1) return;
+        occ.push({
+          id: exoPlanetId(host, p),
+          centre: pv.rel.clone().multiplyScalar(METERS_PER_AU),
+          inv: IDENTITY3,
+          a: r,
+          b: r,
+        });
+      });
+    }
     if (!this.solarLayer.active) return occ;
     for (const b of this.solarLayer.bodies) {
       if (b.radiusPx < 1) continue;
@@ -1390,6 +1486,53 @@ export class Engine {
         c.passive = true;
         c.along = c.rel; // centred on the figure, horizontal
         out.push(c);
+      }
+    }
+    // Exoplanets of the system in view; a selected system far away gets a marker.
+    const exo = this.exoplanetLayer;
+    if (exo.system && exo.active && exo.fade > 0.05) {
+      const host = exo.system;
+      const planets = exo.planetPositions();
+      host.p.slice(0, planets.length).forEach((p, k) => {
+        const pv = planets[k];
+        if (pv.hidden) return;
+        const rPx = (pv.radiusAU / Math.max(pv.rel.length(), 1e-30)) * ppr;
+        if (rPx > 260) return; // fills the view: the info panel names it
+        const c = this.candidate(n++);
+        c.id = exoPlanetId(host, p);
+        c.offsetPx = rPx;
+        c.text = p.n;
+        c.kind = 'exoplanet';
+        c.rel.copy(pv.rel).multiplyScalar(METERS_PER_AU);
+        c.priority = -40;
+        c.alpha = exo.fade;
+        c.distance = c.rel.length();
+        out.push(c);
+      });
+      if (host.i < 0 || !this.stars?.names.some((s) => s.i === host.i)) {
+        const c = this.candidate(n++);
+        c.id = exoHostId(host);
+        c.text = host.n;
+        c.kind = 'star';
+        c.rel.copy(this.targets.exoHostPosition(host, _exoPos)).sub(this.camera.helio);
+        c.priority = -45;
+        c.alpha = exo.fade;
+        out.push(c);
+      }
+    } else {
+      const sel = useStore.getState().selection;
+      if (sel?.startsWith('exo:')) {
+        const t = this.focusEntry(sel).target;
+        if (t) {
+          const c = this.candidate(n++);
+          c.id = sel;
+          c.text = t.host ? `${t.name}` : t.name;
+          c.kind = 'marker';
+          c.rel.copy(t.position(_exoPos)).sub(this.camera.helio);
+          c.priority = -150;
+          c.alpha = daylightFade;
+          out.push(c);
+        }
       }
     }
     // Galaxies (extragalactic frame, Mly)

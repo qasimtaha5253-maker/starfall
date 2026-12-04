@@ -16,6 +16,10 @@ const WRITE_INTERVAL_MS = 1000;
 export async function resolveTargetId(engine: Engine, id: string): Promise<string | null> {
   if (engine.targets.resolve(id)) return id;
   const [kind, rest] = splitId(id);
+  if (kind === 'exo') {
+    await engine.exoplanetsReady;
+    return engine.targets.resolve(id) ? id : null;
+  }
   try {
     if (kind === 'sbdb') {
       const res = await fetch(`/api/sbdb?sstr=${encodeURIComponent(rest)}`);

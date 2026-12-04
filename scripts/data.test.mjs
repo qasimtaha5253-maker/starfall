@@ -4,6 +4,7 @@ import { parseMoonElements } from './build-moons.mjs';
 import { parseGaiaChunk, photometricAbsMag } from './build-stars.mjs';
 import { edgePolyline, figureLines, parseEdge, precessB1875ToJ2000 } from './build-constellations.mjs';
 import { Constellation } from 'astronomy-engine';
+import { buildSystems, starMatcher } from './build-exoplanets.mjs';
 import { parseCsv, parseCsvLine } from './lib/util.mjs';
 
 describe('galaxy catalogue helpers', () => {
@@ -266,5 +267,50 @@ describe('constellations', () => {
     expect(photometricAbsMag('B2IV-V')).toBeCloseTo(2.2);
     expect(photometricAbsMag('A1Vn')).toBeCloseTo(1.5);
     expect(photometricAbsMag('')).toBeCloseTo(0.3);
+  });
+});
+
+describe('exoplanet systems', () => {
+  const row = (o) => ({
+    pl_name: '',
+    hostname: '',
+    hip_name: '',
+    ra: '10',
+    dec: '20',
+    sy_dist: '5',
+    pl_orbper: '',
+    pl_orbsmax: '',
+    ...o,
+  });
+
+  it('groups planets by host, inner first, and drops rows without a position', () => {
+    const hosts = buildSystems([
+      row({ pl_name: 'Far b', hostname: 'Far', sy_dist: '50', pl_orbsmax: '1' }),
+      row({ pl_name: 'Near c', hostname: 'Near', pl_orbsmax: '2', discoverymethod: 'Transit' }),
+      row({ pl_name: 'Near b', hostname: 'Near', pl_orbsmax: '0.5', st_teff: '5000' }),
+      row({ pl_name: 'Lost b', hostname: 'Lost', sy_dist: '' }),
+    ]);
+    expect(hosts.map((h) => h.n)).toEqual(['Near', 'Far']);
+    expect(hosts[0].p.map((p) => p.n)).toEqual(['Near b', 'Near c']);
+    expect(hosts[0].t).toBe(5000);
+    expect(hosts[0].p[1].dm).toBe('Transit');
+    expect('P' in hosts[0].p[0]).toBe(false); // unknown values are left out
+    expect(hosts[0].i).toBe(-1);
+  });
+
+  it('matches hosts to catalogue stars by Hipparcos number, else by position and distance', () => {
+    const stars = [
+      { ra: 0, dec: 0, distLy: 0, isSun: true },
+      { ra: 217.3934, dec: -62.6762, distLy: 4.24 },
+      { ra: 100, dec: 10, distLy: 100 },
+      { ra: 100.001, dec: 10, distLy: 1000 },
+    ];
+    const match = starMatcher(stars, new Map([[70890, 1]]));
+    expect(match({ hip: 'HIP 70890', ra: 0, dec: 0, d: 1 })).toBe(1);
+    expect(match({ ra: 217.39347, dec: -62.67618, d: 1.301 })).toBe(1);
+    // Same place on the sky, but only one of the two is at the right distance.
+    expect(match({ ra: 100.0005, dec: 10, d: 100 / 3.2616 })).toBe(2);
+    expect(match({ ra: 100.0005, dec: 10, d: 1000 / 3.2616 })).toBe(3);
+    expect(match({ ra: 100.5, dec: 10, d: 100 / 3.2616 })).toBe(-1);
   });
 });

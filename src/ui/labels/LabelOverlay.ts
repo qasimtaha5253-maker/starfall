@@ -7,6 +7,7 @@ export type LabelKind =
   | 'dwarf'
   | 'star'
   | 'constellation'
+  | 'exoplanet'
   | 'galaxy'
   | 'nebula'
   | 'cluster'

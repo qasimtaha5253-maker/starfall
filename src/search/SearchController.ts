@@ -8,7 +8,8 @@ import { OBSERVABLE, STRUCTURES } from '../layers/cosmos/structures';
 import Fuse from 'fuse.js';
 import type { Engine } from '../engine/Engine';
 import type { SbdbResponse } from '../../api/sbdb';
-import { formatDistanceString, METERS_PER_LY, METERS_PER_MLY } from '../engine/units';
+import { formatDistanceString, METERS_PER_LY, METERS_PER_MLY, METERS_PER_PC } from '../engine/units';
+import { exoHostId, exoPlanetId, hostAliases, planetAliases } from '../data/exoplanets';
 import { placeSpec } from '../nav/targets';
 import {
   autocompletePlaces,
@@ -131,7 +132,7 @@ export class SearchController {
 
   private ensureIndex(): Fuse<LocalEntry> {
     const e = this.engine;
-    const sig = `${e.stars?.names.length ?? 0}/${e.extragalacticLayer.galaxies.length}/${e.galaxyLayer.objects.length}`;
+    const sig = `${e.stars?.names.length ?? 0}/${e.extragalacticLayer.galaxies.length}/${e.galaxyLayer.objects.length}/${e.exoplanets?.hosts.length ?? 0}`;
     if (this.fuse && sig === this.indexSignature) return this.fuse;
     const entries: LocalEntry[] = [];
     for (const b of e.universe.bodies) {
@@ -189,6 +190,27 @@ export class SearchController {
         subtitle: formatDistanceString(o.distLy * METERS_PER_LY),
       });
     });
+    for (const h of e.exoplanets?.hosts ?? []) {
+      const dist = formatDistanceString(h.d * METERS_PER_PC);
+      entries.push({
+        id: exoHostId(h),
+        title: h.n,
+        aliases: hostAliases(h.n),
+        group: 'stars',
+        tag: 'Planetary system',
+        subtitle: `${h.p.length} planet${h.p.length === 1 ? '' : 's'} · ${dist}`,
+      });
+      for (const p of h.p) {
+        entries.push({
+          id: exoPlanetId(h, p),
+          title: p.n,
+          aliases: planetAliases(h, p),
+          group: 'stars',
+          tag: 'Exoplanet',
+          subtitle: `${p.dm ?? 'Exoplanet'}${p.y ? `, ${p.y}` : ''} · ${dist}`,
+        });
+      }
+    }
     for (const st of [OBSERVABLE, ...STRUCTURES]) {
       entries.push({
         id: st.id,

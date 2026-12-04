@@ -23,6 +23,7 @@ import { readFile, unlink } from 'node:fs/promises';
 import { Rotation_EQJ_GAL } from 'astronomy-engine';
 import { download, tryDownload, log, warn, writeOut } from './lib/util.mjs';
 import { buildConstellations } from './build-constellations.mjs';
+import { buildExoplanets } from './build-exoplanets.mjs';
 
 const HYG_URL = 'https://raw.githubusercontent.com/astronexus/HYG-Database/main/hyg/CURRENT/hygdata_v41.csv';
 const GAIA_TAP = 'https://gea.esac.esa.int/tap-server/tap/sync';
@@ -290,6 +291,11 @@ export async function buildStars({ maxCount = 120_000 } = {}) {
     await buildConstellations(hipIndex);
   } catch (e) {
     warn(`Constellations: ${e.message}`);
+  }
+  try {
+    await buildExoplanets(selected, hipIndex);
+  } catch (e) {
+    warn(`Exoplanets: ${e.message}`);
   }
   await buildGaiaMotion(selected, hipIndex);
 }
