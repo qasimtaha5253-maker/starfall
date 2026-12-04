@@ -29,13 +29,6 @@ const OVERLAY_ITEMS: { key: keyof Overlays; label: string; hint: string; section
   },
   { key: 'spacecraftPaths', label: 'Spacecraft orbits', hint: 'Orbits and trajectories' },
   {
-    key: 'spacecraft',
-    label: 'Spacecraft',
-    hint: 'ISS, Hubble, JWST, Voyagers, Gaia',
-    section: 'Space',
-  },
-  { key: 'spacecraftPaths', label: 'Spacecraft orbits', hint: 'Orbits and trajectories' },
-  {
     key: 'realisticLighting',
     label: 'Realistic lighting',
     hint: 'True darkness at night (off: readable night, auto-exposure)',
