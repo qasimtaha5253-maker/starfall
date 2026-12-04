@@ -18,6 +18,9 @@ const OVERLAY_ITEMS: { key: keyof Overlays; label: string; hint: string; section
     label: 'Constellation boundaries',
     hint: 'Official IAU borders on the sky',
   },
+  { key: 'equatorialGrid', label: 'Equatorial grid', hint: 'Right ascension and declination (J2000)' },
+  { key: 'eclipticGrid', label: 'Ecliptic grid', hint: 'The plane of Earth’s orbit' },
+  { key: 'galacticGrid', label: 'Galactic grid', hint: 'Galactic longitude and latitude' },
   {
     key: 'spacecraft',
     label: 'Spacecraft',

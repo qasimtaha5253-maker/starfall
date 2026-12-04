@@ -211,6 +211,17 @@ body {
   display: none;
 }
 
+/* Coordinate grids: small, along their lines, coloured per grid (inline). */
+.label-grid {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  opacity: 0.9;
+}
+
+.label-grid i {
+  display: none;
+}
+
 /* Spacecraft: the layer draws an icon at the anchor; the label sits beside it. */
 .label-spacecraft {
   font-weight: 500;
