@@ -55,6 +55,8 @@ import { StreetViewMode } from '../streetview/StreetViewMode';
 import { IntroFall, START_VIEW } from '../nav/IntroFall';
 import { starPositionAt } from '../data/starMotion';
 import { ConstellationsLayer } from '../layers/stars/ConstellationsLayer';
+import { GridLayer } from '../layers/stars/GridLayer';
+import { GRID_COLORS, GRID_IDS, gridLabels, type GridLabel, type GridId } from '../data/grids';
 import { ExoplanetLayer } from '../layers/exo/ExoplanetLayer';
 import {
   exoHostId,
@@ -89,6 +91,11 @@ const _craftPos = new Vector3();
 const NORAD_IDS: Record<number, SpacecraftId> = { 25544: 'iss', 20580: 'hubble' };
 /** How far from a selected craft the camera keeps riding along with it (m). */
 const CRAFT_FOLLOW_RANGE = 2e6;
+/** Coordinate grid labels (fixed directions, built once). */
+const GRID_LABELS = Object.fromEntries(GRID_IDS.map((id) => [id, gridLabels(id)])) as Record<
+  GridId,
+  GridLabel[]
+>;
 
 export type NavMode = 'orbit' | 'free' | 'streetview';
 
@@ -165,6 +172,7 @@ export class Engine {
   readonly starsLayer: StarsLayer;
   /** Constellation figures and IAU boundaries. */
   readonly constellationsLayer: ConstellationsLayer;
+  readonly gridLayer = new GridLayer();
   /** Constellations with the distinct stars of each figure (for name labels). */
   private constellations: { list: Constellation[]; stars: Uint32Array[] } | null = null;
   /** The planetary system of the exoplanet host in view. */
@@ -377,6 +385,7 @@ export class Engine {
       this.cosmosLayer,
       this.extragalacticLayer,
       this.galaxyLayer,
+      this.gridLayer,
       this.constellationsLayer,
       this.starsLayer,
       this.closeupLayer,
@@ -786,6 +795,9 @@ export class Engine {
     this.earthOverlay.showBorders = overlays.borders;
     this.constellationsLayer.showLines = overlays.constellationLines;
     this.constellationsLayer.showBoundaries = overlays.constellationBoundaries;
+    this.gridLayer.show.equatorial = overlays.equatorialGrid;
+    this.gridLayer.show.ecliptic = overlays.eclipticGrid;
+    this.gridLayer.show.galactic = overlays.galacticGrid;
     this.spacecraftLayer.showCraft = overlays.spacecraft;
     this.spacecraftLayer.showPaths = overlays.spacecraftPaths;
     this.spacecraftLayer.focusId = this.craftFocusId();
@@ -1603,6 +1615,24 @@ export class Engine {
         c.alpha = 0.75 * fade;
         c.passive = true;
         c.along = c.rel; // centred on the figure, horizontal
+        out.push(c);
+      }
+    }
+    // Coordinate grid labels: along their lines, in each grid's colour.
+    for (const id of GRID_IDS) {
+      const vis = this.gridLayer.visibility(id) * daylightFade;
+      if (vis < 0.02) continue;
+      for (const l of GRID_LABELS[id]) {
+        const c = this.candidate(n++);
+        c.id = l.id;
+        c.text = l.text;
+        c.kind = 'grid';
+        c.rel.copy(l.dir);
+        c.along = l.along;
+        c.priority = l.name ? 9 : 10;
+        c.alpha = Math.min(1, vis) * (l.name ? 0.85 : 0.7);
+        c.passive = true;
+        c.color = GRID_COLORS[id];
         out.push(c);
       }
     }

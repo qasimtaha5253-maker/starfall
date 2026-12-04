@@ -68,6 +68,9 @@ export interface Overlays {
   constellationLines: boolean;
   constellationBoundaries: boolean;
   constellationNames: boolean;
+  equatorialGrid: boolean;
+  eclipticGrid: boolean;
+  galacticGrid: boolean;
   /** Spacecraft icons and labels, and their orbits / trajectories. */
   spacecraft: boolean;
   spacecraftPaths: boolean;
@@ -84,6 +87,9 @@ function loadOverlays(): Overlays {
     constellationLines: false,
     constellationBoundaries: false,
     constellationNames: false,
+    equatorialGrid: false,
+    eclipticGrid: false,
+    galacticGrid: false,
     spacecraft: true,
     spacecraftPaths: true,
   };

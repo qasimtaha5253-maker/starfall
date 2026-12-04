@@ -158,7 +158,7 @@ src/
         their host stars, info panels.
   - [x] 4. Spacecraft: ISS + Hubble (satellite.js, refreshed), JWST, Voyager 1/2,
         Gaia (JPL Horizons), with orbits / trajectories, labels, panels, search.
-  - [ ] 5. Coordinate grids: equatorial / ecliptic / galactic.
+  - [x] 5. Coordinate grids: equatorial / ecliptic / galactic.
   - [ ] 6. Eclipses and shadows + "Upcoming eclipses" list.
   - [ ] 7. Relativistic aberration, Doppler shift and beaming in free flight.
   - [ ] 8. Photographic star glow, diffraction spikes, subtle lens flare.
@@ -711,3 +711,19 @@ J2000)`; labels, search targets, fly-to, info-panel distances and the
     on portrait screens from far enough back that the craft fits across.
     A soft fill light from the viewer keeps shaded sides readable. Layers
     menu: Spacecraft and Spacecraft orbits toggles.
+- **Coordinate grids (Phase 9.5).**
+  - Equatorial (RA / Dec), ecliptic (λ / β) and galactic (l / b), all
+    J2000, as directions on the sky drawn around the camera (so they are
+    the sky's grids from wherever you are, like the constellation
+    boundaries). Meridians every 15° (1 h of RA), parallels every 15° up
+    to ±75°, and each grid's equator brighter. Colours: blue, amber,
+    violet. Drawn early in the layer order, so planets and Earth cover
+    them; they fade with daylight.
+  - Labels through the label overlay, running along their lines: RA hours
+    / λ / l every 30° on the equator, signed latitudes on two meridians,
+    and the equator's name ("Celestial equator", "Ecliptic", "Galactic
+    plane", plus "Galactic centre") four times around. They are passive
+    (never take a tap) and give way to star and object labels.
+  - Layers menu (Sky): Equatorial grid, Ecliptic grid, Galactic grid; off
+    by default. No dataset involved (pure geometry from the IAU frame
+    rotations in astronomy-engine).
