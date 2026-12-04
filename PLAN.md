@@ -154,7 +154,7 @@ src/
         where available), ±1 Myr time controls with presets, epoch + "Now".
   - [x] 2. Constellations: stick figures, IAU boundaries and names, following
         the moved stars.
-  - [ ] 3. Exoplanets (NASA Exoplanet Archive at build): searchable, orbiting
+  - [x] 3. Exoplanets (NASA Exoplanet Archive at build): searchable, orbiting
         their host stars, info panels.
   - [ ] 4. Spacecraft: ISS + Hubble (satellite.js, refreshed), JWST, Voyager 1/2,
         Gaia (JPL Horizons), with orbits / trajectories, labels, panels, search.
@@ -632,3 +632,32 @@ J2000)`; labels, search targets, fly-to, info-panel distances and the
     (β Phe, α Cam, κ Cas, μ Sgr…) and holes in 7 figures. Stars brighter than
     V = 7 among them are now kept at a distance estimated from the MK
     luminosity class (flag bit 3); their info panel says so.
+- **Exoplanets (Phase 9.3).**
+  - Data: the NASA Exoplanet Archive's Planetary Systems Composite Parameters
+    (`pscomppars`), one TAP query at build time (~6.4k planets around ~4.8k
+    stars), cached per ISO week so each weekly build picks up new planets; if
+    the archive is down, the newest cached copy is used. Hosts are matched to
+    the star catalogue by Hipparcos number, else by position (< 20″) and
+    distance (within 35 %): ~900 are catalogue stars (Proxima Cen, ε Eri,
+    51 Peg…) and move with them; the rest (e.g. TRAPPIST-1, too faint for the
+    catalogue) are placed from the archive's RA/Dec/distance.
+  - Orbits: real period, semi-major axis (else from Kepler's third law),
+    eccentricity, inclination to the sky, argument of periastron and transit
+    time. The node's position angle is never measured and is set to north, so
+    every measured quantity is kept: transiting planets cross their star's
+    face as seen from Earth at their real transit times (unit-tested). With no
+    transit time the phase along the orbit is illustrative (said in the panel).
+  - Rendering (`ExoplanetLayer`, AU, camera-relative float64): the system of
+    the selected / flown-to planet or host, else the nearest within reach,
+    fades in on approach: orbit ellipses, planets lit by their star's colour
+    (illustrative surfaces: bands on giants, mottling on smaller worlds),
+    always-visible dots when sub-pixel, hidden behind their star's disc. The
+    host star is drawn by the close-up layer even when it is not in the star
+    catalogue. Systems are approached from above their orbital plane, so an
+    edge-on system is not a single line. Planets hide labels behind them.
+  - Search: systems ("TRAPPIST-1", "Proxima Centauri", "Epsilon Eridani") and
+    planets ("TRAPPIST-1 e", "Proxima b", "51 Pegasi b") from the local index;
+    deep links (`/t/exo:…`) wait for the exoplanet file.
+  - Info panels: radius, mass (with M sin i / mass–radius provenance),
+    period, orbit size, eccentricity, inclination, equilibrium temperature,
+    starlight received, discovery method / year / facility, host star.

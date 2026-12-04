@@ -2,16 +2,37 @@ import { Vector3 } from 'three';
 import type { BodyId } from '../data/bodies';
 import type { NamedStar, StarCatalog } from '../data/stars';
 import { starPositionAt } from '../data/starMotion';
+import {
+  SUN_RADIUS_M,
+  exoHostId,
+  exoPlanetId,
+  hostAliases,
+  inclinationDeg,
+  meanAnomaly,
+  orbitNormalSky,
+  orbitPositionSky,
+  periodDays,
+  planetClass,
+  planetLetter,
+  planetRadiusM,
+  semiMajorAxisAU,
+  skyBasisEcliptic,
+  type ExoHost,
+  type ExoPlanet,
+  type ExoplanetCatalog,
+} from '../data/exoplanets';
 import type { GalaxyRecord } from '../layers/extragalactic/ExtragalacticLayer';
 import type { NotableObject } from '../layers/galaxy/GalaxyLayer';
 import type { Universe } from '../engine/Universe';
 import {
   SUN_GALACTIC_LY,
   enuToEcefMatrix,
+  EQJ_TO_ECL,
   galacticLyToEclipticMeters,
   geodeticToEcef,
+  raDecToEquatorial,
 } from '../engine/frames';
-import { METERS_PER_AU, METERS_PER_LY, METERS_PER_MLY } from '../engine/units';
+import { METERS_PER_AU, METERS_PER_LY, METERS_PER_MLY, METERS_PER_PC } from '../engine/units';
 import { slugify } from '../state/deeplink';
 import { OBSERVABLE, STRUCTURES, structureTarget } from '../layers/cosmos/structures';
 import {
@@ -20,7 +41,8 @@ import {
   temperatureFromSpectralType,
 } from '../layers/closeup/starPhysics';
 
-export type TargetKind = 'body' | 'star' | 'galaxy' | 'object' | 'place' | 'smallbody' | 'sky' | 'structure';
+export type TargetKind =
+  'body' | 'star' | 'galaxy' | 'object' | 'place' | 'smallbody' | 'sky' | 'structure' | 'exoplanet';
 
 /** A geodetic Earth view (deep links, places search, tours). */
 export interface EarthPlace {
@@ -78,6 +100,8 @@ export interface Target {
   note?: string;
   /** Search text that found it (used as a Wikipedia title fallback). */
   query?: string;
+  /** Exoplanets: the id of the host system's target (its star is drawn in close-up). */
+  host?: string;
   /** Stars: effective temperature and catalogue index, for the 3D close-up. */
   star?: { teff: number; catalogIndex?: number };
 }
@@ -138,6 +162,8 @@ export interface TargetSources {
   objects: NotableObject[];
   /** The stars' epoch: years since J2000.0 (stars move with their space velocities). */
   starYears?: () => number;
+  /** NASA Exoplanet Archive systems, once loaded. */
+  exoplanets?: ExoplanetCatalog | null;
 }
 
 /**
@@ -184,6 +210,8 @@ export class TargetRegistry {
         return this.view(rest);
       case 'universe':
         return structureTarget(id);
+      case 'exo':
+        return this.exo(rest);
       default:
         return null;
     }
@@ -211,6 +239,141 @@ export class TargetRegistry {
         Mass: `${def.massKg.toExponential(3).replace('e+', ' × 10^')} kg`,
         ...def.facts,
       },
+    };
+  }
+
+  private exoIndex: { cat: ExoplanetCatalog; byName: Map<string, ExoHost> } | null = null;
+
+  /** An exoplanet host by name. */
+  exoHost(name: string): ExoHost | null {
+    const cat = this.src.exoplanets;
+    if (!cat) return null;
+    if (this.exoIndex?.cat !== cat) this.exoIndex = { cat, byName: new Map(cat.hosts.map((h) => [h.n, h])) };
+    return this.exoIndex.byName.get(name) ?? null;
+  }
+
+  /** Heliocentric J2000-ecliptic position (m) of an exoplanet host now (moving with its star when catalogued). */
+  exoHostPosition(host: ExoHost, out = new Vector3()): Vector3 {
+    const cat = this.src.stars;
+    if (host.i >= 0 && cat && host.i < cat.count) {
+      const years = this.src.starYears?.() ?? 0;
+      return galacticLyToEclipticMeters(starPositionAt(cat, host.i, years, out).add(SUN_GALACTIC_LY), out);
+    }
+    return skyHelio(host.ra, host.dec, host.d * METERS_PER_PC, out);
+  }
+
+  /** "exo:TRAPPIST-1" (the system, centred on its star) or "exo:TRAPPIST-1/e" (a planet). */
+  private exo(rest: string): Target | null {
+    const slash = rest.lastIndexOf('/');
+    const host = this.exoHost(slash < 0 ? rest : rest.slice(0, slash)) ?? this.exoHost(rest);
+    if (!host) return null;
+    if (slash < 0 || this.exoHost(rest)) return this.exoSystem(host);
+    const letter = rest.slice(slash + 1);
+    const p = host.p.find((x) => planetLetter(host, x) === letter);
+    return p ? this.exoPlanet(host, p) : null;
+  }
+
+  private exoSystem(host: ExoHost): Target {
+    const teff = host.t ?? temperatureFromSpectralType(host.s) ?? 5_000;
+    const radius = (host.r ?? 1) * SUN_RADIUS_M;
+    const extentAU = Math.max(...host.p.map((p) => semiMajorAxisAU(p, host) ?? 0), 0.02);
+    const facts: Record<string, string> = {
+      Planets: `${host.p.length} known: ${host.p.map((p) => planetLetter(host, p)).join(', ')}`,
+    };
+    if (host.s) facts['Spectral type'] = host.s;
+    facts.Temperature = `${Math.round(teff).toLocaleString('en-US')} K${host.t ? '' : ' (est.)'}`;
+    if (host.r) facts.Radius = `${fmtSig(host.r)} × Sun`;
+    if (host.m) facts.Mass = `${fmtSig(host.m)} × Sun`;
+    if (host.v !== undefined) facts['Apparent magnitude (V)'] = host.v.toFixed(2);
+    const aliases = hostAliases(host.n);
+    if (aliases.length) facts['Also known as'] = aliases.join(', ');
+    return {
+      id: exoHostId(host),
+      kind: 'star',
+      name: host.n,
+      type: `Planetary system${host.s ? ` · ${spectralName(host.s)}` : ''}`,
+      wiki: aliases[0] ?? host.n,
+      position: (out = new Vector3()) => this.exoHostPosition(host, out),
+      radius,
+      // Far enough to take in the whole system.
+      viewDistance: Math.max(radius * 40, extentAU * METERS_PER_AU * 2.6),
+      anchorBody: 'sun',
+      star: { teff, catalogIndex: host.i >= 0 ? host.i : undefined },
+      // Arrive above the orbits (an edge-on system would otherwise be a single line).
+      discNormal: (() => {
+        const b = skyBasisEcliptic(host.ra, host.dec);
+        const n = orbitNormalSky(host.p[0]);
+        return new Vector3()
+          .addScaledVector(b.north, n.x)
+          .addScaledVector(b.east, n.y)
+          .addScaledVector(b.toSun, n.z)
+          .normalize();
+      })(),
+      distanceFromEarth: () => this.exoHostPosition(host, _exoTmp).length(),
+      facts,
+      note: `Planets: NASA Exoplanet Archive (${this.src.exoplanets?.updated ?? ''}).${host.i < 0 ? ' This star is too faint for the star catalogue: its position comes from the archive.' : ''}`,
+    };
+  }
+
+  private exoPlanet(host: ExoHost, p: ExoPlanet): Target {
+    const universe = this.src.universe;
+    const jd = () => (universe.time ? universe.time.tt : 0) + 2451545.0;
+    const basis = skyBasisEcliptic(host.ra, host.dec);
+    const position = (out = new Vector3()) => {
+      this.exoHostPosition(host, out);
+      const o = orbitPositionSky(p, host, jd(), _exoTmp);
+      return out
+        .addScaledVector(basis.north, o.x * METERS_PER_AU)
+        .addScaledVector(basis.east, o.y * METERS_PER_AU)
+        .addScaledVector(basis.toSun, o.z * METERS_PER_AU);
+    };
+    const radius = planetRadiusM(p);
+    const facts: Record<string, string> = {};
+    const R = p.R;
+    facts.Radius =
+      R !== undefined
+        ? `${fmtSig(R)} × Earth${R > 4 ? ` (${fmtSig(R / 11.209)} × Jupiter)` : ''}`
+        : `≈ ${fmtSig(radius / 6.371e6)} × Earth (estimated from mass)`;
+    if (p.M !== undefined) {
+      const how =
+        p.mp === 'Msini' ? ' (minimum, M sin i)' : p.mp?.startsWith('M-R') ? ' (estimated from radius)' : '';
+      facts.Mass = `${fmtSig(p.M)} × Earth${p.M > 50 ? ` (${fmtSig(p.M / 317.83)} × Jupiter)` : ''}${how}`;
+    }
+    const P = periodDays(p, host);
+    if (P)
+      facts['Orbital period'] =
+        P < 2 ? `${fmtSig(P * 24)} hours` : P > 730 ? `${fmtSig(P / 365.25)} years` : `${fmtSig(P)} days`;
+    const a = semiMajorAxisAU(p, host);
+    if (a) facts['Orbit size (semi-major axis)'] = `${fmtSig(a)} AU${p.a ? '' : ' (from the period)'}`;
+    if (p.e !== undefined) facts.Eccentricity = p.e.toFixed(3);
+    const inc = inclinationDeg(p);
+    facts['Inclination to our line of sight'] = `${inc.deg.toFixed(1)}°${inc.assumed ? ' (assumed)' : ''}`;
+    if (p.T !== undefined)
+      facts['Equilibrium temperature'] = `${Math.round(p.T)} K (${Math.round(p.T - 273.15)} °C)`;
+    if (p.S !== undefined) facts['Starlight received'] = `${fmtSig(p.S)} × Earth`;
+    if (p.dm) facts['Discovery'] = `${p.dm}${p.y ? `, ${p.y}` : ''}`;
+    if (p.f) facts['Discovered by'] = p.f;
+    facts['Host star'] = `${host.n}${host.s ? ` (${host.s})` : ''}`;
+    const phaseKnown = meanAnomaly(p, host, 2451545).known;
+    return {
+      id: exoPlanetId(host, p),
+      kind: 'exoplanet',
+      name: p.n,
+      type: planetClass(p),
+      wiki: p.n,
+      position,
+      radius,
+      viewDistance: radius * 6,
+      anchorBody: 'sun',
+      host: exoHostId(host),
+      distanceFromEarth: () => this.exoHostPosition(host, _exoTmp2).length(),
+      diameter: radius * 2,
+      facts,
+      note:
+        'Orbit from the NASA Exoplanet Archive. The orbit’s orientation around our line of sight is not measured and is assumed' +
+        (phaseKnown
+          ? '; the position follows the measured transit times.'
+          : '; with no transit time, where the planet is along its orbit is illustrative.'),
     };
   }
 
@@ -483,4 +646,19 @@ function motionFacts(cat: StarCatalog, i: number): Record<string, string> {
         }
       : { 'Speed vs Sun': `${kms(tangential)} across the sky (radial velocity unknown)` }),
   };
+}
+
+const _exoTmp = new Vector3();
+const _exoTmp2 = new Vector3();
+
+/** Heliocentric J2000-ecliptic position (m) for RA/Dec (deg) at a distance (m). */
+function skyHelio(ra: number, dec: number, meters: number, out: Vector3): Vector3 {
+  return raDecToEquatorial(ra, dec, meters, out).applyMatrix3(EQJ_TO_ECL);
+}
+
+/** 3 significant figures, plain notation. */
+function fmtSig(x: number): string {
+  if (x === 0) return '0';
+  const d = Math.max(0, 2 - Math.floor(Math.log10(Math.abs(x))));
+  return Number(x.toFixed(Math.min(d, 6))).toLocaleString('en-US', { maximumFractionDigits: 6 });
 }

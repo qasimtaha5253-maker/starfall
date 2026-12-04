@@ -195,6 +195,11 @@ body {
   font-size: 10px;
 }
 
+.label-exoplanet {
+  color: rgba(190, 235, 215, 0.95);
+  font-weight: 500;
+}
+
 .label-constellation {
   color: rgba(130, 170, 235, 0.8);
   font-size: 10px;
