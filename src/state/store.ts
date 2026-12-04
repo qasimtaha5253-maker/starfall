@@ -68,6 +68,9 @@ export interface Overlays {
   constellationLines: boolean;
   constellationBoundaries: boolean;
   constellationNames: boolean;
+  /** Spacecraft icons and labels, and their orbits / trajectories. */
+  spacecraft: boolean;
+  spacecraftPaths: boolean;
 }
 
 const OVERLAYS_KEY = 'starfall.overlays';
@@ -81,6 +84,8 @@ function loadOverlays(): Overlays {
     constellationLines: false,
     constellationBoundaries: false,
     constellationNames: false,
+    spacecraft: true,
+    spacecraftPaths: true,
   };
   try {
     return { ...def, ...JSON.parse(localStorage.getItem(OVERLAYS_KEY) ?? '{}') };

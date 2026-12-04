@@ -20,6 +20,10 @@ export async function resolveTargetId(engine: Engine, id: string): Promise<strin
     await engine.exoplanetsReady;
     return engine.targets.resolve(id) ? id : null;
   }
+  if (kind === 'craft') {
+    await engine.spacecraftReady;
+    return engine.targets.resolve(id) ? id : null;
+  }
   try {
     if (kind === 'sbdb') {
       const res = await fetch(`/api/sbdb?sstr=${encodeURIComponent(rest)}`);

@@ -156,7 +156,7 @@ src/
         the moved stars.
   - [x] 3. Exoplanets (NASA Exoplanet Archive at build): searchable, orbiting
         their host stars, info panels.
-  - [ ] 4. Spacecraft: ISS + Hubble (satellite.js, refreshed), JWST, Voyager 1/2,
+  - [x] 4. Spacecraft: ISS + Hubble (satellite.js, refreshed), JWST, Voyager 1/2,
         Gaia (JPL Horizons), with orbits / trajectories, labels, panels, search.
   - [ ] 5. Coordinate grids: equatorial / ecliptic / galactic.
   - [ ] 6. Eclipses and shadows + "Upcoming eclipses" list.
@@ -661,3 +661,53 @@ J2000)`; labels, search targets, fly-to, info-panel distances and the
   - Info panels: radius, mass (with M sin i / mass–radius provenance),
     period, orbit size, eccentricity, inclination, equilibrium temperature,
     starlight received, discovery method / year / facility, host star.
+- **Spacecraft (Phase 9.4).**
+  - ISS and Hubble: CelesTrak two-line element sets, baked into
+    `data/spacecraft.json` at build time and refreshed in the browser through
+    `/api/tle` (CDN-cached two hours, as CelesTrak asks) when the baked set is
+    more than six hours old; the newer epoch wins. satellite.js (SGP4) gives
+    TEME positions, turned into the ecliptic frame through GMST and the
+    Earth's rotation. A set is trusted for ±45 days from its epoch; outside
+    that the craft is hidden and its panel says why. The orbit ring is one
+    period of SGP4 samples around the craft, rebuilt every eighth of a period.
+  - JWST, Gaia, Voyager 1 and 2: JPL Horizons state vectors (ecliptic J2000,
+    km and km/s) fetched at build time, cached per month, thinned with cubic
+    Hermite interpolation to a tolerance (5 km near Earth, a few parts per
+    billion of the Sun distance far out) and stored as segments, geocentric
+    (JWST, Gaia until April 2025) or heliocentric. Hourly samples around
+    launch, daily or coarser afterwards. Gaia was switched off on 27 March
+    2025; its Horizons prediction (heliocentric drift away from L2) is shown
+    until 2030 and the panel says so.
+  - Voyager flybys: astronomy-engine's planet positions differ from JPL's by
+    up to ~100,000 km at Neptune, which would put Voyager 2 on the wrong side
+    of the planet. Within ±8 days of each flyby the path is rebuilt as
+    (our planet + Horizons' planet-centred vector), blended back into the
+    heliocentric path with a smoothstep over days 3–8. The published closest
+    approaches (Jupiter 349k / 722k km, Saturn 185k / 161k km, Uranus 107k km,
+    Neptune 29k km centre distance) are reproduced.
+  - Rendering (`SpacecraftLayer`, drawn last): icons from a canvas atlas when
+    the craft is smaller than a few pixels, then simple 3D models built from
+    primitives (ISS with sun-tracking arrays, Hubble, JWST's hexagonal mirror
+    and sunshield facing the Sun, Voyager, Gaia spinning every six hours),
+    lit by the Sun and earthshine. Paths are coloured per craft, solid behind
+    the craft and faint ahead, hidden behind the Earth, Moon, Sun and nearest
+    planet with a per-fragment ray test. Float32 paths are rebased near the
+    craft; around "now" the main path skips a few of its own chords
+    (vertex to vertex, by time) and an exact local path, densest at the
+    craft, is drawn instead, so the line meets the model at any zoom. Each craft fades in only at scales where it
+    means something (ISS near Earth, JWST/Gaia around the Earth–Moon system,
+    Voyagers across the outer Solar System); the selected craft is always
+    shown. Craft in the Earth's shadow are drawn dark.
+  - Navigation: search ("ISS", "Hubble", "Webb", "Voyager 1", "Gaia"),
+    deep links (`/t/craft:…`, always relative to the craft, even near
+    Earth), info panels with live orbit numbers or distance and speed
+    (relative to the centre of the path segment: Earth or the Sun). The
+    camera follows the craft (tracked through the flight, so the first
+    frame after arrival is exact) and zooms / orbits around it. The
+    camera's anchor frame is now refreshed right after the universe
+    update, before navigation: with last frame's Earth position, pivots
+    near Earth were off by Earth's motion per frame (~3 km). Arrivals are
+    from ~55° off the Sun line (JWST and Gaia from their cold side), and
+    on portrait screens from far enough back that the craft fits across.
+    A soft fill light from the viewer keeps shaded sides readable. Layers
+    menu: Spacecraft and Spacecraft orbits toggles.
