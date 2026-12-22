@@ -1,10 +1,10 @@
-import { Color, Group, Mesh, type ShaderMaterial, Vector3 } from 'three';
+import { Color, Group, Mesh, type ShaderMaterial, Vector2, Vector3 } from 'three';
 import type { BodyId } from '../../data/bodies';
 import { loadOptionalTexture, loadTexture } from '../../data/assets';
 import type { FrameContext } from '../../engine/FrameContext';
 import { Layer } from '../../engine/Layer';
 import type { BodyState, Universe } from '../../engine/Universe';
-import { bodyLodWeights, logFadeIn, logFadeOut, projectedRadiusPx } from '../../engine/lod';
+import { bodyLodWeights, logFadeIn, logFadeOut, projectedRadiusPx, smoothstep } from '../../engine/lod';
 import { pointSpriteForMagnitude, reflectedMagnitude, SUN_APPARENT_MAG_1AU } from '../../engine/photometry';
 import { METERS_PER_AU, METERS_PER_KM, METERS_PER_LY } from '../../engine/units';
 import {
@@ -15,6 +15,7 @@ import {
   type ShadowUniforms,
 } from '../../engine/shadows';
 import { createEllipsoidGeometry } from '../shared/ellipsoid';
+import { glareRadius } from '../shared/glare';
 import { PointSprites } from '../shared/PointSprites';
 import { AsteroidBelt } from './AsteroidBelt';
 import { createBodyMaterial } from './bodyMaterial';
@@ -60,6 +61,8 @@ const _tmp = new Vector3();
 const _shadows = createBodyShadows();
 const _ringShadows = createBodyShadows();
 const _centre = new Vector3();
+const _half = new Vector2();
+const _white = new Color(1, 1, 1);
 
 /**
  * Solar-System layer: heliocentric ecliptic J2000 frame, kilometres.
@@ -79,6 +82,8 @@ export class SolarSystemLayer extends Layer {
   readonly belt: AsteroidBelt;
   /** Asteroids and comets added from search. */
   readonly smallBodies = new SmallBodies();
+  /** The Sun as a source of lens flare: direction (ecliptic axes) and how much of it shows as a point. */
+  readonly sunGlare = { direction: new Vector3(), magnitude: 0, strength: 0 };
   /** User toggle for orbit lines. */
   showOrbits = true;
 
@@ -212,6 +217,8 @@ export class SolarSystemLayer extends Layer {
           u.uSunPos.value.copy(_sunRel).multiplyScalar(-1 / METERS_PER_KM);
           u.uSunDirBody.value.copy(_sunDir).applyMatrix3(s.inverseRotation);
           u.uOpacity.value = w.mesh;
+          // A tiny Sun is blinding white; its surface colours show once it is a real disc.
+          if (s.id === 'sun') u.uEmissive.value = 9 * (1 + 12 * logFadeOut(b.radiusPx, 5, 14));
           setShadowUniforms(u as unknown as ShadowUniforms, _shadows);
           b.material.transparent = w.mesh < 0.999;
         }
@@ -253,6 +260,8 @@ export class SolarSystemLayer extends Layer {
       }
       const sprite = pointSpriteForMagnitude(mag, 6.5, 2.2);
       _color.set(s.def.color).convertSRGBToLinear();
+      // To the eye, a planet's point of light is much paler than its surface.
+      if (s.id !== 'sun') _color.lerp(_white, 0.5);
       // The Sun's glare goes with its disc in a solar eclipse, leaving the corona around the Moon.
       let glare = s.id === 'sun' ? Math.sqrt(ctx.sunlight) : 1;
       // The new Moon in front of it is a black disc, not a dot of light.
@@ -271,8 +280,24 @@ export class SolarSystemLayer extends Layer {
         Math.max(sprite.size, Math.min(b.radiusPx * 2.5, 40)),
         sprite.alpha * w.point * sky * glare,
       );
+      // Glow and spikes: planets as long as they are points; the Sun until its disc is large.
+      const discPx = b.radiusPx / ctx.pixelRatio;
+      const spiky = s.id === 'sun' ? logFadeOut(discPx, 25, 90) : 1 - smoothstep(0.4, 1.5, b.radiusPx);
+      const dim = Math.min(1, 6 / Math.max(intensity, 1e-6)); // the Sun's core is far brighter than its glare
+      this.impostors.setGlare(
+        i,
+        glareRadius(mag, ctx.glare) * (s.id === 'sun' ? 1.4 : 1),
+        spiky * dim * sprite.alpha * sky * glare * (1 - 0.5 * ctx.skyBrightness),
+        Math.max(sprite.size / 2, discPx),
+      );
+      if (s.id === 'sun') {
+        this.sunGlare.magnitude = mag;
+        this.sunGlare.strength = glare * spiky;
+        this.sunGlare.direction.copy(_rel).divideScalar(-d);
+      }
     }
-    this.impostors.commit(ctx.pixelRatio);
+    _half.set(ctx.width, ctx.height).divideScalar(2 * ctx.pixelRatio);
+    this.impostors.commit(ctx.pixelRatio, _half);
 
     // Orbits: visible from interplanetary distances; hidden near the ground.
     const earth = this.byId.get('earth')!;

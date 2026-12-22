@@ -161,7 +161,7 @@ src/
   - [x] 5. Coordinate grids: equatorial / ecliptic / galactic.
   - [x] 6. Eclipses and shadows + "Upcoming eclipses" list.
   - [x] 7. Relativistic aberration, Doppler shift and beaming in free flight.
-  - [ ] 8. Photographic star glow, diffraction spikes, subtle lens flare.
+  - [x] 8. Photographic star glow, diffraction spikes, subtle lens flare.
   - [ ] 9. Star colour modes with a legend.
 - [ ] **10. Polish & ship** — installable PWA, quality tiers, in-app credits panel,
       reduced-motion support, README, final QA.
@@ -792,3 +792,16 @@ J2000)`; labels, search targets, fly-to, info-panel distances and the
   - Layers menu → Relativistic effects, on by default, free flight only. A
     readout under the search bar shows the speed and the β and γ drawn.
   - Not moved: spacecraft models (flight near them is far too slow to matter).
+- **Star glow, spikes and lens flare (Phase 9.8).**
+  - `src/layers/shared/glare.ts`: from magnitude 2 on, points get a glow and four
+    diffraction spikes whose length grows by 11 px per magnitude. They are drawn
+    in the same point sprite as the star, so only the few bright ones cost more.
+    Used by the stars, the planets while they are points, and the Sun.
+  - Quality tiers cap the radius (45 / 85 / 120 CSS px; the Sun 1.4 times that),
+    and the GPU's point-size limit caps it again.
+  - Lens flare: five faint ghosts in the existing effect pass, medium and high
+    tiers only. The source is the Sun, else the brightest star from about
+    magnitude -1. It reads the picture at the source to tell whether something
+    covers it, so planets, terrain and buildings all hide it.
+  - The brightest star at the camera is found by scanning 4,000 stars per frame.
+  - Layers menu → Star glow turns all of it off; on by default.

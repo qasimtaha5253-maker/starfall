@@ -9,6 +9,10 @@ export interface QualitySettings {
   /** MSAA samples for the HDR buffer. */
   msaa: number;
   bloom: boolean;
+  /** Largest radius of the glow and diffraction spikes around bright points, CSS px. */
+  glare: number;
+  /** Lens-flare ghosts from the Sun and very bright stars. */
+  lensFlare: boolean;
   /** Fraction of the star catalogue drawn (0..1). */
   starFraction: number;
   /** Sphere tessellation for planets. */
@@ -24,6 +28,8 @@ export const QUALITY_PRESETS: Record<QualityTier, QualitySettings> = {
     tilesErrorTarget: 24,
     msaa: 0,
     bloom: false,
+    glare: 45,
+    lensFlare: false,
     starFraction: 0.35,
     sphereSegments: 64,
     atmosphereSteps: 6,
@@ -34,6 +40,8 @@ export const QUALITY_PRESETS: Record<QualityTier, QualitySettings> = {
     tilesErrorTarget: 16,
     msaa: 2,
     bloom: true,
+    glare: 85,
+    lensFlare: true,
     starFraction: 0.7,
     sphereSegments: 128,
     atmosphereSteps: 9,
@@ -44,6 +52,8 @@ export const QUALITY_PRESETS: Record<QualityTier, QualitySettings> = {
     tilesErrorTarget: 12,
     msaa: 2,
     bloom: true,
+    glare: 120,
+    lensFlare: true,
     starFraction: 1,
     sphereSegments: 192,
     atmosphereSteps: 12,

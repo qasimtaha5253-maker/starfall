@@ -9,6 +9,8 @@ import {
   Uniform,
   UnsignedByteType,
   Vector2,
+  Vector3,
+  Vector4,
   WebGLRenderTarget,
   type Texture,
   type WebGLRenderer,
@@ -56,6 +58,77 @@ class ExposureEffect extends Effect {
 
   set exposure(v: number) {
     this.uniforms.get('exposure')!.value = v;
+  }
+}
+
+/** One source of lens flare, as seen on screen. */
+export interface FlareSource {
+  /** Screen position, 0..1 from the lower left. */
+  x: number;
+  y: number;
+  /** 0..1. */
+  strength: number;
+  /** Linear RGB. */
+  color: { r: number; g: number; b: number };
+  /** Brightness the pixels there must have, else something is in front of the source. */
+  threshold: number;
+}
+
+/**
+ * Subtle lens flare: a few soft "ghosts" on the line from the source through
+ * the picture's centre. The source is hidden by whatever is drawn over it
+ * (planets, terrain, buildings), so the picture itself tells if it shows.
+ */
+class LensFlareEffect extends Effect {
+  constructor() {
+    super(
+      'LensFlareEffect',
+      /* glsl */ `
+        uniform vec4 flare; // source uv, strength, threshold
+        uniform vec3 flareColor;
+        vec3 flareGhost(vec2 p, vec2 c, float r) {
+          // The colour fringe comes from each colour having its own size.
+          vec3 d = length(p - c) / (r * vec3(1.05, 1.0, 0.94));
+          return (0.6 + 0.4 * d * d) * smoothstep(1.0, 0.7, d);
+        }
+        void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+          outputColor = inputColor;
+          if (flare.z <= 0.0) return;
+          float seen = 0.0;
+          for (int i = 0; i < 5; i++) {
+            vec2 o = i == 0 ? vec2(0.0) : vec2(i < 3 ? 1.5 : -1.5, (i == 1 || i == 3) ? 1.5 : -1.5);
+            vec3 c = texture2D(inputBuffer, flare.xy + o * texelSize).rgb;
+            seen += smoothstep(flare.w * 0.5, flare.w, max(c.r, max(c.g, c.b)));
+          }
+          if (seen <= 0.0) return;
+          vec2 k = vec2(aspect, 1.0);
+          vec2 p = (uv - 0.5) * k;
+          vec2 s = (flare.xy - 0.5) * k;
+          vec3 g = flareGhost(p, s * 0.45, 0.016) * vec3(0.8, 0.9, 1.0) * 0.5
+            + flareGhost(p, s * -0.28, 0.026) * vec3(0.6, 1.0, 0.8) * 0.45
+            + flareGhost(p, s * -0.5, 0.012) * vec3(1.0, 0.85, 0.6) * 0.8
+            + flareGhost(p, s * -0.85, 0.045) * vec3(0.55, 0.7, 1.0) * 0.35
+            + flareGhost(p, s * -1.25, 0.08) * vec3(1.0, 0.7, 0.55) * 0.2;
+          outputColor.rgb += g * flareColor * flare.z * seen * 0.03;
+        }
+      `,
+      {
+        uniforms: new Map<string, Uniform>([
+          ['flare', new Uniform(new Vector4())],
+          ['flareColor', new Uniform(new Vector3())],
+        ]),
+      },
+    );
+  }
+
+  set(f: FlareSource | null): void {
+    const v = this.uniforms.get('flare')!.value as Vector4;
+    if (!f) {
+      v.z = 0;
+      return;
+    }
+    v.set(f.x, f.y, f.strength, f.threshold);
+    (this.uniforms.get('flareColor')!.value as Vector3).set(f.color.r, f.color.g, f.color.b);
   }
 }
 
@@ -241,7 +314,8 @@ export class PostFX {
   private effectPass: EffectPass | null = null;
   readonly toneMapping: ToneMappingEffect;
   private readonly dummyCam = new PerspectiveCamera();
-  private bloomEnabled: boolean | null = null;
+  private effectsKey = '';
+  private readonly flare = new LensFlareEffect();
   private readonly exposureEffect = new ExposureEffect();
   private readonly meter = new MeterPass();
   /** Colour shift and beaming at relativistic speed. */
@@ -284,16 +358,21 @@ export class PostFX {
   /** Rebuilds the effect chain (the last pass added is the one drawn to screen). */
   applyQuality(q: QualitySettings): void {
     this.composer.multisampling = q.msaa;
-    if (this.bloomEnabled === q.bloom) return;
-    this.bloomEnabled = q.bloom;
+    const key = `${q.bloom}/${q.lensFlare}`;
+    if (this.effectsKey === key) return;
+    this.effectsKey = key;
     if (this.effectPass) {
       this.composer.removePass(this.effectPass);
       this.effectPass.dispose();
     }
     // Effects here are not depth-aware; the camera argument is only a placeholder.
-    this.effectPass = q.bloom
-      ? new EffectPass(this.dummyCam, this.bloom, this.exposureEffect, this.toneMapping)
-      : new EffectPass(this.dummyCam, this.exposureEffect, this.toneMapping);
+    this.effectPass = new EffectPass(
+      this.dummyCam,
+      ...(q.bloom ? [this.bloom] : []),
+      ...(q.lensFlare ? [this.flare] : []),
+      this.exposureEffect,
+      this.toneMapping,
+    );
     this.composer.addPass(this.effectPass);
   }
 
@@ -322,6 +401,11 @@ export class PostFX {
     this.exposure += (target - this.exposure) * (1 - Math.exp(-rate * Math.min(dt, 0.1)));
     this.exposureEffect.exposure = this.exposure;
     this.applyBloomThreshold();
+  }
+
+  /** The source of lens flare on screen, if any. */
+  setFlare(f: FlareSource | null): void {
+    this.flare.set(f);
   }
 
   setSize(width: number, height: number): void {
