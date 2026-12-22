@@ -727,3 +727,22 @@ J2000)`; labels, search targets, fly-to, info-panel distances and the
   - Layers menu (Sky): Equatorial grid, Ecliptic grid, Galactic grid; off
     by default. No dataset involved (pure geometry from the IAU frame
     rotations in astronomy-engine).
+- **Globe precision and centring (fix after Phase 9.5).**
+  - Reported: turning the globe was imprecise or went too far, and on desktop
+    Earth could sit off-centre with no way to centre it. Measured causes: the
+    roll-free globe rig took over an off-centre view by swinging it up to 90°
+    and then kept it tilted, which a drag cannot undo; tilt from street level
+    was kept all the way out to space; exact grabbing raced at the globe's edge
+    and pulled sideways drags to a pole; drags on space beside a small globe
+    spun it up to twice round; capped steps were caught up later as a lurch;
+    the throw came from single noisy events; a mouse held still for 0.55 s
+    lost its drag to the touch long-press.
+  - Now: with the whole globe in view a drag turns it by a fixed angle per
+    pixel (latitude / longitude, north stays put), blending into the exact grab
+    between 0.5 and 1.5 radii of altitude. The throw is averaged over the last
+    100 ms and needs a real flick. The tilt limit reaches 0 at 1.6 radii.
+    Zooming or dragging an off-centre globe glides it to the middle; the rig
+    takes over only once it is there. So zooming out does level a tilted view
+    from ~100 km up (it used to keep tilt at every height). Long-press is touch
+    only; the mouse has the button and P.
+  - Tests: `globePrecision.test.ts`.

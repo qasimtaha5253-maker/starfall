@@ -38,7 +38,8 @@ function StreetViewHint() {
         setShow(false);
       }}
     >
-      Long-press or tap 🚶 for Street View
+      {matchMedia('(pointer: coarse)').matches ? 'Long-press or tap 🚶' : 'Click 🚶 or press P'} for Street
+      View
     </button>
   );
 }

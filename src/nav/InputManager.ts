@@ -19,7 +19,7 @@ export interface GestureHandler {
   onPinchStart?(cx: number, cy: number): void;
   onPinchEnd?(): void;
   onTap?(x: number, y: number): void;
-  /** One finger (or the mouse) held still for ~0.55 s. */
+  /** One finger held still for ~0.55 s (never the mouse: pausing before a drag must not cancel it). */
   onLongPress?(x: number, y: number): void;
   onDoubleTap?(x: number, y: number): void;
 }
@@ -119,7 +119,7 @@ export class InputManager {
     });
     this.moved = false;
     this.cancelLongPress();
-    if (this.pointers.size === 1 && e.button === 0) {
+    if (this.pointers.size === 1 && e.button === 0 && e.pointerType !== 'mouse') {
       const x = e.clientX;
       const y = e.clientY;
       this.longPressTimer = setTimeout(() => {
