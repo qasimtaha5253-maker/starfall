@@ -162,7 +162,7 @@ src/
   - [x] 6. Eclipses and shadows + "Upcoming eclipses" list.
   - [x] 7. Relativistic aberration, Doppler shift and beaming in free flight.
   - [x] 8. Photographic star glow, diffraction spikes, subtle lens flare.
-  - [ ] 9. Star colour modes with a legend.
+  - [x] 9. Star colour modes with a legend.
 - [ ] **10. Polish & ship** — installable PWA, quality tiers, in-app credits panel,
       reduced-motion support, README, final QA.
 
@@ -805,3 +805,16 @@ J2000)`; labels, search targets, fly-to, info-panel distances and the
     covers it, so planets, terrain and buildings all hide it.
   - The brightest star at the camera is found by scanning 4,000 stars per frame.
   - Layers menu → Star glow turns all of it off; on by default.
+- **Star colour modes (Phase 9.9).**
+  - `src/layers/stars/starColors.ts` holds each mode's scale once; the shader and
+    the legend both use it. Modes: real, distance from the Sun (10–3,000 ly),
+    speed relative to the Sun (5–150 km/s), surface temperature (3,000–15,000 K)
+    and absolute magnitude (12 to −6).
+  - Absolute, not apparent, magnitude: how bright a star looks from here is
+    already shown by its size on screen.
+  - Temperatures come from the catalogue colour (B−V turned into a blackbody
+    colour at build time), inverted when the mode is first used.
+  - Stars without a velocity are grey in speed mode. Where the radial velocity is
+    unknown, only the sideways speed counts.
+  - Picker in Layers → Sky, remembered on the device. The legend shows only while
+    stars are drawn. Planets, clusters and galaxies keep their colours.

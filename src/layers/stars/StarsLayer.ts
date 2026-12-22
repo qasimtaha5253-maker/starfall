@@ -1,6 +1,6 @@
 import {
   AdditiveBlending,
-  type Color,
+  Color,
   BufferAttribute,
   BufferGeometry,
   Points,
@@ -22,6 +22,13 @@ import {
   SPRITE_SHAPE_GLSL,
 } from '../shared/glsl';
 import { DOPPLER_GLSL } from '../../engine/relativity';
+import {
+  STAR_COLOR_GLSL,
+  STAR_COLOR_MODES,
+  STAR_COLOR_SCALES,
+  temperatureFromColor,
+  type StarColorMode,
+} from './starColors';
 import { GLARE_FRAG_GLSL, GLARE_VERT_GLSL } from '../shared/glare';
 
 export interface StarData {
@@ -60,12 +67,38 @@ export class StarsLayer extends Layer {
   /** Number of stars loaded. */
   count = 0;
   private data: StarData | null = null;
+  private colorMode: StarColorMode = 'real';
   private brightest = -1;
   private scan = { next: 0, index: -1, mag: Infinity };
 
   /** Epoch of the star positions: years since J2000.0 (negative = the past). */
   setEpoch(years: number): void {
     this.material.uniforms.uYears.value = years;
+  }
+
+  /** Colours the stars by one of their properties instead of their real colour. */
+  setColorMode(mode: StarColorMode): void {
+    if (mode === this.colorMode) return;
+    this.colorMode = mode;
+    const u = this.material.uniforms;
+    u.uColorMode.value = STAR_COLOR_MODES.indexOf(mode);
+    if (mode === 'real') return;
+    const s = STAR_COLOR_SCALES[mode];
+    u.uScale.value.set(s.from, s.to);
+    if (s.log) u.uScale.value.set(Math.log(s.from), Math.log(s.to));
+    u.uScaleLog.value = s.log;
+    s.stops.forEach((c, i) => (u.uStops.value as Color[])[i].set(c)); // sRGB hex → linear
+    this.addTemperatures();
+  }
+
+  /** The catalogue's temperatures are worked out the first time that mode is used. */
+  private addTemperatures(): void {
+    const g = this.points?.geometry;
+    const c = this.data?.colors;
+    if (this.colorMode !== 'temperature' || !g || !c || g.hasAttribute('aTemp')) return;
+    const t = new Float32Array(this.count);
+    for (let i = 0; i < t.length; i++) t[i] = temperatureFromColor(c[i * 3], c[i * 3 + 1], c[i * 3 + 2]);
+    g.setAttribute('aTemp', new BufferAttribute(t, 1));
   }
 
   /** Hides one catalogue star (its close-up is drawn in 3D instead); −1 shows all. */
@@ -87,6 +120,11 @@ export class StarsLayer extends Layer {
         uHideIndex: { value: -1 },
         /** Years since J2000.0: stars move by velocity × years. */
         uYears: { value: 0 },
+        /** Index into STAR_COLOR_MODES, and that mode's colour scale. */
+        uColorMode: { value: 0 },
+        uScale: { value: new Vector2(0, 1) },
+        uScaleLog: { value: false },
+        uStops: { value: Array.from({ length: 5 }, () => new Color()) },
         /** Largest glare radius, CSS px (0 = off). */
         uGlare: { value: 0 },
         /** Half the view, CSS px. */
@@ -97,10 +135,12 @@ export class StarsLayer extends Layer {
         ${POINT_SPRITE_GLSL}
         ${DOPPLER_GLSL}
         ${GLARE_VERT_GLSL}
+        ${STAR_COLOR_GLSL}
         attribute float aAbsMag;
         attribute vec3 aColor;
         attribute float aFlags;
         attribute vec3 aVel;
+        attribute float aTemp;
         uniform float uYears;
         uniform float uPixelRatio;
         uniform float uLimitMag;
@@ -133,7 +173,15 @@ export class StarsLayer extends Layer {
           vec3 s = pointSpriteForMagnitude(mag, uLimitMag, uMinSize);
           float sunCut = mod(aFlags, 2.0) > 0.5 ? smoothstep(uSunCut * 0.5, uSunCut, dLy) : 1.0;
           vAlpha = s.y * uFade * sunCut * (abs(float(gl_VertexID) - uHideIndex) < 0.5 ? 0.0 : 1.0);
-          vColor = aColor * s.z / max(screenGain, 0.05);
+          vec3 tint = aColor;
+          if (uColorMode == 1) tint = starScaleColor(length(position + aVel * uYears));
+          else if (uColorMode == 2) {
+            // ly per year is a share of c. No velocity on file: grey.
+            float kms = length(aVel) * 299792.458;
+            tint = kms > 0.0 ? starScaleColor(kms) : vec3(0.22);
+          } else if (uColorMode == 3) tint = starScaleColor(aTemp);
+          else if (uColorMode == 4) tint = starScaleColor(aAbsMag);
+          vColor = tint * s.z / max(screenGain, 0.05);
           ${LOGDEPTH_VERT}
           float glare = glareRadius(mag, uGlare) * vAlpha;
           if (glare > 0.0) glare *= glareEdge(gl_Position, glare, uHalfSize);
@@ -236,6 +284,7 @@ export class StarsLayer extends Layer {
     this.points = new Points(g, this.material);
     this.points.frustumCulled = false;
     this.scene.add(this.points);
+    this.addTemperatures();
   }
 
   update(ctx: FrameContext): void {

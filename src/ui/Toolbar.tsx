@@ -1,6 +1,7 @@
 import { useStore, type Overlays } from '../state/store';
 import { shareCurrentView } from './InfoPanel';
 import { TimePanel } from './TimeControls';
+import { StarColorPicker } from './StarColors';
 
 const OVERLAY_ITEMS: { key: keyof Overlays; label: string; hint: string; section?: string }[] = [
   { key: 'borders', label: 'Borders', hint: 'Countries, coastlines, provinces', section: 'Earth' },
@@ -75,6 +76,12 @@ function LayersMenu() {
             <span className="layers-hint">{o.hint}</span>
           </span>
         </label>,
+        o.key === 'galacticGrid' ? (
+          <div key="star-colors" className="layers-colors">
+            <span className="layers-name">Star colours</span>
+            <StarColorPicker />
+          </div>
+        ) : null,
       ])}
     </div>
   );
