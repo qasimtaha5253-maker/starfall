@@ -8,6 +8,7 @@ import { InfoPanel } from './InfoPanel';
 import { BookmarksDrawer } from './BookmarksDrawer';
 import { CreditsPanel } from './CreditsPanel';
 import { Toolbar } from './Toolbar';
+import { StarColorLegend } from './StarColors';
 import { StreetViewButton, StreetViewHud } from './StreetView';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Diagnostics } from './Diagnostics';
@@ -47,6 +48,9 @@ export function App() {
         <Toolbar />
       </Safe>
       <DevNotice />
+      <Safe name="star-legend">
+        <StarColorLegend />
+      </Safe>
       <Safe name="attribution">
         <Attribution />
       </Safe>

@@ -1,3 +1,4 @@
+import { STAR_COLOR_MODES, type StarColorMode } from '../layers/stars/starColors';
 import { create } from 'zustand';
 import type { Eclipse } from '../engine/eclipses';
 
@@ -18,6 +19,8 @@ export interface Telemetry {
   speed: number;
   /** Free flight: speed the controls ask for (m/s) and the β = v/c the view is drawn for. */
   flightSpeed: number;
+  /** The star field is being drawn (not hidden by daylight, the ground or distance). */
+  starsVisible: boolean;
   beta: number;
   distanceFromEarth: number;
   distanceFromSun: number;
@@ -110,6 +113,17 @@ function loadOverlays(): Overlays {
   }
 }
 
+const STAR_COLOR_KEY = 'starfall.starColorMode';
+
+function loadStarColorMode(): StarColorMode {
+  try {
+    const m = localStorage.getItem(STAR_COLOR_KEY) as StarColorMode;
+    return STAR_COLOR_MODES.includes(m) ? m : 'real';
+  } catch {
+    return 'real';
+  }
+}
+
 export interface StarfallState {
   telemetry: Telemetry;
   setTelemetry: (t: Telemetry) => void;
@@ -141,6 +155,9 @@ export interface StarfallState {
   setOverlay: (key: keyof Overlays, on: boolean) => void;
   /** OpenStreetMap-derived labels are on screen (attribution required). */
   osmVisible: boolean;
+  /** What the colours of the stars show, persisted locally. */
+  starColorMode: StarColorMode;
+  setStarColorMode: (m: StarColorMode) => void;
   setOsmVisible: (v: boolean) => void;
   layersOpen: boolean;
   setLayersOpen: (open: boolean) => void;
@@ -177,6 +194,7 @@ export const useStore = create<StarfallState>()((set) => ({
     pitch: -90,
     speed: 0,
     flightSpeed: 0,
+    starsVisible: false,
     beta: 0,
     distanceFromEarth: 0,
     distanceFromSun: 0,
@@ -215,6 +233,15 @@ export const useStore = create<StarfallState>()((set) => ({
       return { overlays };
     }),
   osmVisible: false,
+  starColorMode: loadStarColorMode(),
+  setStarColorMode: (starColorMode) => {
+    try {
+      localStorage.setItem(STAR_COLOR_KEY, starColorMode);
+    } catch {
+      /* private mode */
+    }
+    set({ starColorMode });
+  },
   setOsmVisible: (osmVisible) => set((s) => (s.osmVisible === osmVisible ? s : { osmVisible })),
   layersOpen: false,
   setLayersOpen: (layersOpen) =>

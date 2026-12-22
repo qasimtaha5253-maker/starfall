@@ -877,6 +877,7 @@ export class Engine {
     // ~3 km per frame, which matters next to a spacecraft).
     this.camera.updateDerived(this.universe);
     this.starsLayer.setEpoch(this.clock.years);
+    this.starsLayer.setColorMode(useStore.getState().starColorMode);
     this.constellationsLayer.setEpoch(this.clock.years);
     this.followStar();
     this.followCraft();
@@ -2089,6 +2090,7 @@ export class Engine {
       heading,
       pitch,
       speed: this.speed,
+      starsVisible: this.starsLayer.active && !this.streetView.opaque,
       flightSpeed: this.mode === 'free' ? this.free.speed : 0,
       beta: VIEW_BOOST.value.length(),
       distanceFromEarth: distEarth,

@@ -1467,6 +1467,86 @@ button {
   text-transform: uppercase;
 }
 
+/* ---------- star colours ---------- */
+
+.layers-colors {
+  padding: 6px 8px;
+}
+
+.star-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 250px;
+  margin-top: 6px;
+}
+
+.star-colors button {
+  min-height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--glass-border);
+  border-radius: 18px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.star-colors button.active {
+  border-color: var(--hud-cyan);
+  background: rgba(95, 243, 255, 0.16);
+  color: var(--hud-cyan);
+}
+
+.star-legend {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 62px);
+  left: calc(env(safe-area-inset-left) + 12px);
+  width: 210px;
+  padding: 8px 12px;
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.star-legend-bar {
+  height: 8px;
+  margin: 6px 0 4px;
+  border-radius: 4px;
+}
+
+.star-legend-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+}
+
+.star-legend-unit {
+  margin-top: 2px;
+  font-size: 10px;
+  color: rgba(230, 251, 255, 0.65);
+}
+
+@media (max-width: 720px) {
+  .star-colors {
+    max-width: none;
+  }
+
+  .star-colors button {
+    min-height: 44px;
+    border-radius: 22px;
+  }
+
+  .star-legend {
+    top: calc(env(safe-area-inset-top) + 112px);
+    width: 190px;
+  }
+
+  .star-legend.in-flight {
+    top: calc(env(safe-area-inset-top) + 166px);
+  }
+}
+
 /* ---------- time panel + pill ---------- */
 .time-panel {
   position: absolute;
