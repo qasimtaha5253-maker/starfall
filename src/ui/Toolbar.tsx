@@ -29,6 +29,11 @@ const OVERLAY_ITEMS: { key: keyof Overlays; label: string; hint: string; section
   },
   { key: 'spacecraftPaths', label: 'Spacecraft orbits', hint: 'Orbits and trajectories' },
   {
+    key: 'relativity',
+    label: 'Relativistic effects',
+    hint: 'Free flight near light speed: the sky crowds ahead, bluer and brighter',
+  },
+  {
     key: 'realisticLighting',
     label: 'Realistic lighting',
     hint: 'True darkness at night (off: readable night, auto-exposure)',

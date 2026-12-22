@@ -1,4 +1,5 @@
 import { Quaternion, Vector3 } from 'three';
+import { VIEW_BOOST, aberrate } from '../../engine/relativity';
 
 export type LabelKind =
   | 'sun'
@@ -67,6 +68,13 @@ const MAX_LABELS = 64;
 const _q = new Quaternion();
 const _v = new Vector3();
 const _a = new Vector3();
+const _n = new Vector3();
+
+/** Where a view-space point appears at the current free-flight speed (aberration); keeps its distance. */
+function seen(v: Vector3): void {
+  const r = v.length();
+  if (r > 0) aberrate(_n.copy(v).divideScalar(r), VIEW_BOOST.value, v).multiplyScalar(r);
+}
 
 /**
  * Engine-driven DOM label layer (kept out of React so per-frame updates are
@@ -151,11 +159,13 @@ export class LabelOverlay {
     const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
     this.hitBoxes.length = 0;
     let used = 0;
+    const moving = VIEW_BOOST.value.lengthSq() > 0;
     if (this.visible) {
       for (const c of candidates) {
         if (used >= MAX_LABELS) break;
         if (c.alpha < 0.05) continue;
         const v = _v.copy(c.rel).applyQuaternion(inv);
+        if (moving) seen(v);
         if (v.z >= 0) continue;
         const x = ((v.x / (-v.z * t * aspect) + 1) / 2) * width;
         const y = ((1 - v.y / (-v.z * t)) / 2) * height;
@@ -163,6 +173,7 @@ export class LabelOverlay {
         let angle = 0;
         if (c.along) {
           const va = _a.copy(c.along).applyQuaternion(inv);
+          if (moving) seen(va);
           if (va.z < 0) {
             const xa = ((va.x / (-va.z * t * aspect) + 1) / 2) * width;
             const ya = ((1 - va.y / (-va.z * t)) / 2) * height;

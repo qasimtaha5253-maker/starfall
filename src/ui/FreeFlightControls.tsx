@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { getEngine } from '../state/engineApi';
 import { useStore } from '../state/store';
+import { gamma } from '../engine/relativity';
+import { formatSpeedString } from '../engine/units';
 
 /**
  * On-screen free-flight controls for touch devices: a virtual joystick (move),
@@ -33,6 +35,7 @@ export function FreeFlightControls() {
           Click to look · WASD move · Space/C up/down · Q/E roll · Shift boost · wheel throttle · Esc exit
         </div>
       )}
+      <FlightSpeed />
       <label className="ff-throttle glass">
         <span className="mono">THR</span>
         <input
@@ -45,6 +48,23 @@ export function FreeFlightControls() {
           onChange={(e) => getEngine().free.setThrottle(Number(e.target.value))}
         />
       </label>
+    </div>
+  );
+}
+
+/** Speed readout; near light speed also the β and γ the view is drawn for. */
+function FlightSpeed() {
+  const speed = useStore((s) => s.telemetry.flightSpeed);
+  const beta = useStore((s) => s.telemetry.beta);
+  const on = useStore((s) => s.overlays.relativity);
+  return (
+    <div className="ff-speed glass mono" aria-label="Speed">
+      <span>{formatSpeedString(speed)}</span>
+      {on && beta > 0.05 && (
+        <span className="ff-beta">
+          seen at {beta.toFixed(2)} c · γ {gamma(beta).toFixed(2)}
+        </span>
+      )}
     </div>
   );
 }

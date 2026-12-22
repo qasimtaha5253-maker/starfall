@@ -160,7 +160,7 @@ src/
         Gaia (JPL Horizons), with orbits / trajectories, labels, panels, search.
   - [x] 5. Coordinate grids: equatorial / ecliptic / galactic.
   - [x] 6. Eclipses and shadows + "Upcoming eclipses" list.
-  - [ ] 7. Relativistic aberration, Doppler shift and beaming in free flight.
+  - [x] 7. Relativistic aberration, Doppler shift and beaming in free flight.
   - [ ] 8. Photographic star glow, diffraction spikes, subtle lens flare.
   - [ ] 9. Star colour modes with a legend.
 - [ ] **10. Polish & ship** — installable PWA, quality tiers, in-app credits panel,
@@ -773,3 +773,22 @@ J2000)`; labels, search targets, fly-to, info-panel distances and the
     eclipse, paused, and flies above the shadow or to the Moon. A bar then
     plays it from first to last contact at 10 min/s and stops there.
   - Speeds 1 min/s, 10 min/s and 1 h/s added to the time panel.
+- **Relativistic effects in free flight (Phase 9.7).**
+  - `src/engine/relativity.ts`: aberration, Doppler factor and the gain of a
+    Doppler-shifted blackbody, from the standard formulas (unit-tested).
+  - Aberration moves every vertex. It sits in the shared log-depth vertex chunk
+    (so every custom shader has it) and in the 3D-tile patch, and works from the
+    clip-space position. The velocity is one shared uniform, handed to materials
+    the first time they are drawn at speed. Labels use the same formula.
+  - Colour shift and beaming depend only on the place on screen: one pass before
+    bloom, off when slow. A pixel is treated as blackbody light at its own colour
+    temperature T and becomes blackbody light at D·T. Brightness is compressed
+    (power 0.38, capped) or the view ahead would be plain white. Stars get their
+    real magnitude change in the vertex shader, so faint ones appear ahead.
+  - Free flight goes far beyond c. The speed is read as distance per second of
+    ship time, which has no upper limit (γβ = speed / c). It is followed exactly
+    to 0.6 c, then grows ever more slowly (β at most about 0.95), because at the
+    true values the whole sky would shrink to a dot.
+  - Layers menu → Relativistic effects, on by default, free flight only. A
+    readout under the search bar shows the speed and the β and γ drawn.
+  - Not moved: spacecraft models (flight near them is far too slow to matter).

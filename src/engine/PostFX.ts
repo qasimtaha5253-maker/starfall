@@ -8,6 +8,7 @@ import {
   ShaderMaterial,
   Uniform,
   UnsignedByteType,
+  Vector2,
   WebGLRenderTarget,
   type Texture,
   type WebGLRenderer,
@@ -23,6 +24,7 @@ import {
 } from 'postprocessing';
 import type { LayeredRenderer } from './LayeredRenderer';
 import type { QualitySettings } from './quality';
+import { DOPPLER_GLSL, VIEW_BOOST } from './relativity';
 
 /** First pass of the composer: draws the whole layer stack into the HDR buffer. */
 class LayeredRenderPass extends Pass {
@@ -161,6 +163,68 @@ class MeterPass extends Pass {
 }
 
 /**
+ * Doppler shift and beaming of everything on screen for a fast observer: each
+ * pixel is treated as blackbody light of its own colour temperature, which a
+ * Doppler factor D turns into blackbody light at D times that temperature.
+ * Runs before bloom, and only while moving at relativistic speed.
+ */
+class DopplerPass extends Pass {
+  private readonly material = new ShaderMaterial({
+    uniforms: {
+      tSrc: { value: null as Texture | null },
+      uViewBoost: VIEW_BOOST,
+      /** tan of half the field of view: horizontal, vertical. */
+      uTan: { value: new Vector2(1, 1) },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+    `,
+    fragmentShader: /* glsl */ `
+      ${DOPPLER_GLSL}
+      uniform sampler2D tSrc;
+      uniform vec3 uViewBoost;
+      uniform vec2 uTan;
+      varying vec2 vUv;
+      void main() {
+        vec4 src = max(texture2D(tSrc, vUv), 0.0);
+        vec3 d = normalize(vec3((vUv * 2.0 - 1.0) * uTan, -1.0));
+        float dop = sqrt(1.0 - dot(uViewBoost, uViewBoost)) / (1.0 - dot(d, uViewBoost));
+        // Colour temperature from the red / blue ratio (Wien's law, relative to 6500 K white).
+        float t = 1.0 / clamp(1.0 / 6500.0 + log((src.r + 1e-5) / (src.b + 1e-5)) / 8767.0, 1.0 / 25000.0, 1.0 / 2200.0);
+        src.rgb *= vec3(relScreenGain(0.62, t, dop), relScreenGain(0.55, t, dop), relScreenGain(0.45, t, dop));
+        gl_FragColor = src;
+      }
+    `,
+    depthTest: false,
+    depthWrite: false,
+  });
+
+  constructor() {
+    super('DopplerPass');
+    this.fullscreenMaterial = this.material;
+    this.enabled = false;
+  }
+
+  /** @param fovY vertical field of view, degrees */
+  configure(fovY: number, aspect: number): void {
+    this.enabled = VIEW_BOOST.value.lengthSq() > 1e-6;
+    const t = Math.tan((fovY * Math.PI) / 360);
+    this.material.uniforms.uTan.value.set(t * aspect, t);
+  }
+
+  override render(
+    renderer: WebGLRenderer,
+    inputBuffer: WebGLRenderTarget | null,
+    outputBuffer: WebGLRenderTarget | null,
+  ): void {
+    this.material.uniforms.tSrc.value = inputBuffer?.texture ?? null;
+    renderer.setRenderTarget(this.renderToScreen ? null : outputBuffer);
+    renderer.render(this.scene, this.camera);
+  }
+}
+
+/**
  * Target mean luminance. Typical daylit imagery meters at about this level, so
  * daytime views stay at exposure 1 and only dark (night) views are lifted.
  */
@@ -180,6 +244,8 @@ export class PostFX {
   private bloomEnabled: boolean | null = null;
   private readonly exposureEffect = new ExposureEffect();
   private readonly meter = new MeterPass();
+  /** Colour shift and beaming at relativistic speed. */
+  readonly doppler = new DopplerPass();
   /** Current and metered target exposure. */
   exposure = 1;
   private targetExposure = 1;
@@ -195,6 +261,7 @@ export class PostFX {
     });
     this.composer.addPass(new LayeredRenderPass(layered));
     this.composer.addPass(this.meter);
+    this.composer.addPass(this.doppler);
     this.meter.onMeasure = (log2Lum, coverage) => {
       // Mostly empty space: nothing to meter, stay at 1.
       const raw = coverage < 0.03 || !Number.isFinite(log2Lum) ? 1 : EXPOSURE_KEY / Math.pow(2, log2Lum);

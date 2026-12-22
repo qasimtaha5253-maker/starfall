@@ -5,6 +5,7 @@ import type { FrameContext } from './FrameContext';
 import { LayeredRenderer } from './LayeredRenderer';
 import { QUALITY_PRESETS, type QualitySettings, type QualityTier } from './quality';
 import { eclipseTitle, solarEclipseViewpoint, type Eclipse } from './eclipses';
+import { VIEW_BOOST, viewBeta } from './relativity';
 import { createBodyShadows, findShadows, sunlightAt } from './shadows';
 import { SimClock } from './time';
 import { Universe } from './Universe';
@@ -85,6 +86,7 @@ const ECLIPSE_RATE = 600;
 const _labelDir = new Vector3();
 const _skyRel = new Vector3();
 const _skyCorner = new Vector3();
+const _boost = new Vector3();
 const _labelDir2 = new Vector3();
 const _labelOrigin = new Vector3();
 const _exoPos = new Vector3();
@@ -907,6 +909,7 @@ export class Engine {
     this.spacecraftLayer.focusId = this.craftFocusId();
     this.constellationsLayer.starFade = this.starsLayer.active ? this.starsLayer.fade : 0;
     this.applyLighting(overlays.realisticLighting, ctx.skyBrightness);
+    this.updateBoost(overlays.relativity, dt);
     this.maybeLoadCosmos();
     this.updateExoSystem(dt);
     const closeStar = this.closeupStar();
@@ -935,6 +938,20 @@ export class Engine {
       this.publishTelemetry();
     }
   };
+
+  /** Eases the velocity the view is drawn for (β in view axes) toward the free-flight velocity. */
+  private updateBoost(enabled: boolean, dt: number): void {
+    const v = this.free.velocity;
+    const speed = enabled && this.mode === 'free' ? v.length() : 0;
+    const beta = viewBeta(speed);
+    const target = _boost.set(0, 0, 0);
+    // Below 0.5 % of c nothing would show.
+    if (beta > 0.005) target.copy(v).multiplyScalar(beta / speed);
+    const b = VIEW_BOOST.value;
+    b.lerp(target, 1 - Math.exp(-5 * dt));
+    if (target.lengthSq() === 0 && b.lengthSq() < 1e-5) b.set(0, 0, 0);
+    this.postfx.doppler.configure(this.camera.fovY, this.width / this.height);
+  }
 
   /**
    * Night lighting. Default (Google-Earth-like): the night globe gets moonlight
@@ -2003,6 +2020,8 @@ export class Engine {
       heading,
       pitch,
       speed: this.speed,
+      flightSpeed: this.mode === 'free' ? this.free.speed : 0,
+      beta: VIEW_BOOST.value.length(),
       distanceFromEarth: distEarth,
       distanceFromSun: distSun,
       fps,
