@@ -39,6 +39,7 @@ const OVERLAY_ITEMS: { key: keyof Overlays; label: string; hint: string; section
     hint: 'True darkness at night (off: readable night, auto-exposure)',
     section: 'Display',
   },
+  { key: 'starGlow', label: 'Star glow', hint: 'Glow, spikes and lens flare around bright stars' },
 ];
 
 /** Layer menu: Earth overlays, sky overlays and display options. */

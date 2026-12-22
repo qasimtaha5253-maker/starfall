@@ -80,6 +80,8 @@ export interface Overlays {
   spacecraftPaths: boolean;
   /** Aberration, Doppler shift and beaming in free flight. */
   relativity: boolean;
+  /** Glow, diffraction spikes and lens flare around bright stars and the Sun. */
+  starGlow: boolean;
 }
 
 const OVERLAYS_KEY = 'starfall.overlays';
@@ -99,6 +101,7 @@ function loadOverlays(): Overlays {
     spacecraft: true,
     spacecraftPaths: true,
     relativity: true,
+    starGlow: true,
   };
   try {
     return { ...def, ...JSON.parse(localStorage.getItem(OVERLAYS_KEY) ?? '{}') };

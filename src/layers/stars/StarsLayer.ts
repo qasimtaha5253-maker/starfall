@@ -1,4 +1,13 @@
-import { AdditiveBlending, BufferAttribute, BufferGeometry, Points, ShaderMaterial, Vector3 } from 'three';
+import {
+  AdditiveBlending,
+  type Color,
+  BufferAttribute,
+  BufferGeometry,
+  Points,
+  ShaderMaterial,
+  Vector2,
+  Vector3,
+} from 'three';
 import type { FrameContext } from '../../engine/FrameContext';
 import { Layer } from '../../engine/Layer';
 import { SUN_GALACTIC_LY } from '../../engine/frames';
@@ -13,6 +22,7 @@ import {
   SPRITE_SHAPE_GLSL,
 } from '../shared/glsl';
 import { DOPPLER_GLSL } from '../../engine/relativity';
+import { GLARE_FRAG_GLSL, GLARE_VERT_GLSL } from '../shared/glare';
 
 export interface StarData {
   /** Galactic xyz relative to the Sun, light-years (3 per star). */
@@ -28,6 +38,10 @@ export interface StarData {
 }
 
 const _offset = new Vector3();
+const _star = new Vector3();
+const SCAN_PER_FRAME = 4000;
+/** One parsec squared, in square light-years. */
+const PC_LY2 = 3.26156 ** 2;
 
 /**
  * Star field in the galactic frame (light-years). Each star's apparent
@@ -45,6 +59,9 @@ export class StarsLayer extends Layer {
   fade = 1;
   /** Number of stars loaded. */
   count = 0;
+  private data: StarData | null = null;
+  private brightest = -1;
+  private scan = { next: 0, index: -1, mag: Infinity };
 
   /** Epoch of the star positions: years since J2000.0 (negative = the past). */
   setEpoch(years: number): void {
@@ -70,11 +87,16 @@ export class StarsLayer extends Layer {
         uHideIndex: { value: -1 },
         /** Years since J2000.0: stars move by velocity × years. */
         uYears: { value: 0 },
+        /** Largest glare radius, CSS px (0 = off). */
+        uGlare: { value: 0 },
+        /** Half the view, CSS px. */
+        uHalfSize: { value: new Vector2(1, 1) },
       },
       vertexShader: /* glsl */ `
         ${LOGDEPTH_VERT_PARS}
         ${POINT_SPRITE_GLSL}
         ${DOPPLER_GLSL}
+        ${GLARE_VERT_GLSL}
         attribute float aAbsMag;
         attribute vec3 aColor;
         attribute float aFlags;
@@ -86,8 +108,12 @@ export class StarsLayer extends Layer {
         uniform float uFade;
         uniform float uSunCut;
         uniform float uHideIndex;
+        uniform float uGlare;
+        uniform vec2 uHalfSize;
         varying vec3 vColor;
         varying float vAlpha;
+        // Radii in CSS px: core, glare, whole sprite.
+        varying vec3 vSize;
         void main() {
           vec4 mv = modelViewMatrix * vec4(position + aVel * uYears, 1.0);
           gl_Position = projectionMatrix * mv;
@@ -107,19 +133,26 @@ export class StarsLayer extends Layer {
           vec3 s = pointSpriteForMagnitude(mag, uLimitMag, uMinSize);
           float sunCut = mod(aFlags, 2.0) > 0.5 ? smoothstep(uSunCut * 0.5, uSunCut, dLy) : 1.0;
           vAlpha = s.y * uFade * sunCut * (abs(float(gl_VertexID) - uHideIndex) < 0.5 ? 0.0 : 1.0);
-          gl_PointSize = vAlpha > 0.003 ? s.x * uPixelRatio : 0.0;
           vColor = aColor * s.z / max(screenGain, 0.05);
           ${LOGDEPTH_VERT}
+          float glare = glareRadius(mag, uGlare) * vAlpha;
+          if (glare > 0.0) glare *= glareEdge(gl_Position, glare, uHalfSize);
+          vSize = vec3(s.x * 0.5, glare, max(s.x * 0.5, glare));
+          gl_PointSize = vAlpha > 0.003 ? vSize.z * 2.0 * uPixelRatio : 0.0;
         }
       `,
       fragmentShader: /* glsl */ `
         ${LOGDEPTH_FRAG_PARS}
         ${SPRITE_SHAPE_GLSL}
+        ${GLARE_FRAG_GLSL}
         varying vec3 vColor;
         varying float vAlpha;
+        varying vec3 vSize;
         void main() {
           ${LOGDEPTH_FRAG}
-          float f = spriteFalloff(gl_PointCoord);
+          vec2 p = (gl_PointCoord * 2.0 - 1.0) * vSize.z;
+          float f = spriteFalloff(p / vSize.x * 0.5 + 0.5);
+          if (vSize.y > 1.0) f += glareShape(p, vSize.x, vSize.y);
           if (f * vAlpha < 0.002) discard;
           gl_FragColor = vec4(vColor * f * vAlpha, 1.0);
         }
@@ -131,7 +164,59 @@ export class StarsLayer extends Layer {
     });
   }
 
+  /**
+   * Looks for the star that shines brightest at the camera, a slice of the
+   * catalogue per frame (about half a second for all of it).
+   */
+  private scanBrightest(ctx: FrameContext): void {
+    const d = this.data;
+    if (!d || ctx.glare === 0) return;
+    const n = Math.ceil(this.count * ctx.quality.starFraction);
+    const years = this.material.uniforms.uYears.value as number;
+    const s = this.scan;
+    const end = Math.min(n, s.next + SCAN_PER_FRAME);
+    for (let i = s.next; i < end; i++) {
+      const mag = this.magnitudeAt(d, i, years);
+      if (mag < s.mag) {
+        s.mag = mag;
+        s.index = i;
+      }
+    }
+    s.next = end;
+    if (end < n) return;
+    this.brightest = s.index;
+    this.scan = { next: 0, index: -1, mag: Infinity };
+  }
+
+  /** Apparent magnitude of star `i` at the camera; leaves its camera-relative position (ly) in `_star`. */
+  private magnitudeAt(d: StarData, i: number, years: number): number {
+    const v = d.velocities;
+    const k = i * 3;
+    _star.set(
+      d.positions[k] + (v ? v[k] * years : 0) + _offset.x,
+      d.positions[k + 1] + (v ? v[k + 1] * years : 0) + _offset.y,
+      d.positions[k + 2] + (v ? v[k + 2] * years : 0) + _offset.z,
+    );
+    // The Sun is drawn (and flares) as a body until far away.
+    if (d.flags && d.flags[i] & 1) return Infinity;
+    return d.absMag[i] + 2.5 * Math.log10(Math.max(_star.lengthSq() / PC_LY2, 1e-24)) - 5;
+  }
+
+  /** The brightest star at the camera: direction in galactic axes, magnitude and colour. */
+  brightestStar(outDir: Vector3, outColor: Color): number | null {
+    const d = this.data;
+    const i = this.brightest;
+    if (!d || i < 0 || !this.active) return null;
+    const mag = this.magnitudeAt(d, i, this.material.uniforms.uYears.value as number);
+    outDir.copy(_star).normalize();
+    outColor.setRGB(d.colors[i * 3], d.colors[i * 3 + 1], d.colors[i * 3 + 2]);
+    return mag;
+  }
+
   setData(data: StarData): void {
+    this.data = data;
+    this.brightest = -1;
+    this.scan = { next: 0, index: -1, mag: Infinity };
     if (this.points) {
       this.scene.remove(this.points);
       this.points.geometry.dispose();
@@ -169,6 +254,9 @@ export class StarsLayer extends Layer {
     const u = this.material.uniforms;
     u.uPixelRatio.value = ctx.pixelRatio;
     u.uFade.value = this.fade * skyFade;
+    u.uGlare.value = ctx.glare;
+    u.uHalfSize.value.set(ctx.width, ctx.height).divideScalar(2 * ctx.pixelRatio);
+    this.scanBrightest(ctx);
     this.syncCamera(ctx, cam.quatGal, 1e-9, 1e6);
   }
 }

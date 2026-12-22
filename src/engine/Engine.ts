@@ -1,11 +1,11 @@
-import { Matrix3, NoToneMapping, SRGBColorSpace, Vector3, WebGLRenderer } from 'three';
+import { Color, Matrix3, NoToneMapping, Quaternion, SRGBColorSpace, Vector3, WebGLRenderer } from 'three';
 import { useStore } from '../state/store';
 import { UniverseCamera } from './camera';
 import type { FrameContext } from './FrameContext';
 import { LayeredRenderer } from './LayeredRenderer';
 import { QUALITY_PRESETS, type QualitySettings, type QualityTier } from './quality';
 import { eclipseTitle, solarEclipseViewpoint, type Eclipse } from './eclipses';
-import { VIEW_BOOST, viewBeta } from './relativity';
+import { VIEW_BOOST, aberrate, viewBeta } from './relativity';
 import { createBodyShadows, findShadows, sunlightAt } from './shadows';
 import { SimClock } from './time';
 import { Universe } from './Universe';
@@ -87,6 +87,9 @@ const _labelDir = new Vector3();
 const _skyRel = new Vector3();
 const _skyCorner = new Vector3();
 const _boost = new Vector3();
+const _flareDir = new Vector3();
+const _flareView = new Vector3();
+const _flareQ = new Quaternion();
 const _labelDir2 = new Vector3();
 const _labelOrigin = new Vector3();
 const _exoPos = new Vector3();
@@ -232,6 +235,12 @@ export class Engine {
   private width = 1;
   private height = 1;
   private pixelRatio = 1;
+  private maxPointSize: number | null = null;
+  private readonly flare = {
+    id: '',
+    strength: 0,
+    next: { x: 0, y: 0, threshold: 1, color: new Color() },
+  };
 
   constructor(readonly canvas: HTMLCanvasElement) {
     this.catalogsReady = new Promise((r) => (this.resolveCatalogs = r));
@@ -781,6 +790,7 @@ export class Engine {
       pixelsPerRadian: h / 2 / Math.tan(fovRad / 2),
       pixelRatio: this.pixelRatio,
       quality: this.quality,
+      glare: useStore.getState().overlays.starGlow ? Math.min(this.quality.glare, this.maxGlare()) : 0,
       skyBrightness: this.skyBrightness(),
       sunlight: this.sunlight,
       skyVisible: this.skyVisible(),
@@ -922,6 +932,7 @@ export class Engine {
     if (this.streetView.opaque) for (const l of this.layers) if (l !== this.earthOverlay) l.active = false;
     this.probePlaceGround(dt);
     this.postfx.setSkyBrightness(ctx.skyBrightness);
+    this.updateFlare(ctx, dt);
     this.solarLayer.earthGlobe.renderLut(this.renderer);
     this.postfx.render(dt);
 
@@ -938,6 +949,64 @@ export class Engine {
       this.publishTelemetry();
     }
   };
+
+  /** Largest glare radius (CSS px) the GPU's point-size limit allows (the Sun's is 1.4 times larger). */
+  private maxGlare(): number {
+    this.maxPointSize ??= (() => {
+      const gl = this.renderer.getContext();
+      return (gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array)[1];
+    })();
+    return this.maxPointSize / 2 / 1.4 / this.pixelRatio;
+  }
+
+  /** Lens flare: from the Sun if it is on screen, else from the brightest star when it is dazzling. */
+  private updateFlare(ctx: FrameContext, dt: number): void {
+    const f = this.flare;
+    const place = (view: Vector3): number => {
+      if (VIEW_BOOST.value.lengthSq() > 0) aberrate(_flareDir.copy(view), VIEW_BOOST.value, view);
+      if (view.z > -0.05) return 0;
+      const t = Math.tan((ctx.fovY * Math.PI) / 360);
+      const x = view.x / -view.z / (t * ctx.aspect);
+      const y = view.y / -view.z / t;
+      f.next.x = x * 0.5 + 0.5;
+      f.next.y = y * 0.5 + 0.5;
+      return Math.min(1, Math.max(0, (1 - Math.max(Math.abs(x), Math.abs(y))) * 8));
+    };
+    let strength = 0;
+    let id = '';
+    if (ctx.glare > 0 && ctx.quality.lensFlare) {
+      const sun = this.solarLayer.sunGlare;
+      if (this.solarLayer.active && sun.strength > 0) {
+        const k = place(
+          _flareView.copy(sun.direction).applyQuaternion(_flareQ.copy(ctx.camera.quatEcl).invert()),
+        );
+        strength = k * sun.strength * Math.min(1, Math.max(0, (-6 - sun.magnitude) / 14));
+        f.next.color.setRGB(1, 0.95, 0.88);
+        f.next.threshold = 8;
+        id = 'sun';
+      }
+      if (strength < 0.01) {
+        const mag = this.starsLayer.brightestStar(_flareView, f.next.color);
+        if (mag !== null && mag < -1) {
+          strength =
+            place(_flareView.applyQuaternion(_flareQ.copy(ctx.camera.quatGal).invert())) *
+            Math.min(0.7, (-1 - mag) / 14);
+          f.next.threshold = 1.5;
+          id = 'star';
+        }
+      }
+    }
+    // Ease in and out, so nothing pops when the source changes.
+    const same = id === f.id || f.strength < 0.01;
+    if (same && id) f.id = id;
+    f.strength += ((same ? strength : 0) - f.strength) * (1 - Math.exp(-10 * dt));
+    if (f.strength < 0.003 || !same) {
+      this.postfx.setFlare(null);
+      if (!same) f.strength = 0;
+      return;
+    }
+    this.postfx.setFlare({ ...f.next, strength: f.strength });
+  }
 
   /** Eases the velocity the view is drawn for (β in view axes) toward the free-flight velocity. */
   private updateBoost(enabled: boolean, dt: number): void {

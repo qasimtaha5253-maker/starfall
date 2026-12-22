@@ -20,6 +20,8 @@ export interface FrameContext {
   pixelsPerRadian: number;
   pixelRatio: number;
   quality: QualitySettings;
+  /** Largest glow / spike radius around bright points, CSS px (0 = turned off). */
+  glare: number;
   /**
    * 0..1 brightness of the daytime sky around the camera (0 in space or at
    * night). Point sources fade as it rises, like stars in daylight.
