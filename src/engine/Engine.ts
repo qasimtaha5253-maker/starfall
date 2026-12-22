@@ -4,6 +4,8 @@ import { UniverseCamera } from './camera';
 import type { FrameContext } from './FrameContext';
 import { LayeredRenderer } from './LayeredRenderer';
 import { QUALITY_PRESETS, type QualitySettings, type QualityTier } from './quality';
+import { eclipseTitle, solarEclipseViewpoint, type Eclipse } from './eclipses';
+import { createBodyShadows, findShadows, sunlightAt } from './shadows';
 import { SimClock } from './time';
 import { Universe } from './Universe';
 import { ecefToGeodetic, enuToEcefMatrix, geodeticToEcef, intersectRayEllipsoid } from './frames';
@@ -16,7 +18,7 @@ import { GalaxyLayer, type NotableObject } from '../layers/galaxy/GalaxyLayer';
 import type { MilkyWayParticles } from '../layers/galaxy/milkyWayParticles';
 import { EarthLayer } from '../layers/earth/EarthLayer';
 import { EarthOverlayLayer } from '../layers/earth/EarthOverlayLayer';
-import { setTileNightFloor } from '../layers/earth/EarthTiles';
+import { setTileNightFloor, setTileShadows } from '../layers/earth/EarthTiles';
 import { EarthLabels } from '../layers/earth/EarthLabels';
 import { decodeEarthLines, type EarthLabels as EarthLabelData } from '../data/earthData';
 import { InputManager } from '../nav/InputManager';
@@ -78,6 +80,8 @@ import {
 
 const IDENTITY3 = new Matrix3();
 const TELEMETRY_INTERVAL = 0.1; // s
+/** Playback speed of a visited eclipse: 10 min/s shows a whole one in about half a minute. */
+const ECLIPSE_RATE = 600;
 const _labelDir = new Vector3();
 const _skyRel = new Vector3();
 const _skyCorner = new Vector3();
@@ -427,7 +431,10 @@ export class Engine {
       .catch(() => placeholder('Borders and coastlines (Natural Earth)'));
     void fetch(`${base}data/earth-labels.json`)
       .then((r) => (r.ok ? (r.json() as Promise<EarthLabelData>) : Promise.reject(r.status)))
-      .then((d) => this.earthLabels.setData(d))
+      .then((d) => {
+        this.cities = d.cities;
+        this.earthLabels.setData(d);
+      })
       .catch(() => placeholder('Country and city labels (Natural Earth)'));
     const galaxies = fetch(`${base}data/galaxies.json`)
       .then((r) => r.json() as Promise<GalaxyRecord[]>)
@@ -536,8 +543,82 @@ export class Engine {
     this.publishTelemetry();
   }
 
+  private cities: EarthLabelData['cities'] = [];
+
+  /** Name of the closest city to a point on Earth within `maxKm`, or null (open ocean, data not loaded). */
+  nearestCity(lat: number, lon: number, maxKm: number): string | null {
+    const RAD = Math.PI / 180;
+    let best: string | null = null;
+    let bestCos = Math.cos(maxKm / 6371);
+    for (const [name, la, lo] of this.cities) {
+      const c =
+        Math.sin(lat * RAD) * Math.sin(la * RAD) +
+        Math.cos(lat * RAD) * Math.cos(la * RAD) * Math.cos((lo - lon) * RAD);
+      if (c > bestCos) {
+        bestCos = c;
+        best = name;
+      }
+    }
+    return best;
+  }
+
+  /** Playback of a visited eclipse stops here (Unix ms). */
+  private playUntil: number | null = null;
+
+  /**
+   * Sets the clock to an eclipse's greatest moment, paused, and flies to it:
+   * above the Moon's shadow for a solar eclipse, to the Moon as seen from
+   * Earth for a lunar one.
+   */
+  flyToEclipse(e: Eclipse): void {
+    this.streetView.leaveNow();
+    this.clock.setMs(e.peak);
+    this.clock.rate = ECLIPSE_RATE;
+    this.clock.paused = true;
+    this.playUntil = null;
+    // The flight starts from this frame's geometry: move the universe there first.
+    this.universe.update(this.clock.astro);
+    this.camera.updateDerived(this.universe);
+    this.select(null);
+    // Distance (in radii) at which the globe fills about 70 % of the narrower screen side.
+    const half = Math.atan(
+      Math.tan((this.camera.fovY * Math.PI) / 360) * Math.min(1, this.width / Math.max(this.height, 1)),
+    );
+    const radii = 1 / Math.sin(half * 0.7);
+    const name = eclipseTitle(e);
+    const earth = this.universe.get('earth');
+    if (e.body === 'solar') {
+      const g = ecefToGeodetic(solarEclipseViewpoint(this.universe).multiplyScalar(earth.radius * radii));
+      this.flyTo(
+        `view:${placeSpec({ lat: g.lat, lon: g.lon, alt: g.height, heading: 0, pitch: -90 }, name)}`,
+      );
+    } else {
+      const moon = this.targets.resolve('body:moon')!;
+      this.flyTo({
+        ...moon,
+        name,
+        viewDistance: moon.radius * radii,
+        arrivalDirection: this.universe.get('moon').position.clone().sub(earth.position).normalize(),
+      });
+    }
+    useStore.getState().setEclipse(e);
+    this.publishTelemetry();
+  }
+
+  /** Plays the visited eclipse at 10 min/s: from first contact, or on from where it was paused. */
+  playEclipse(): void {
+    const e = useStore.getState().eclipse;
+    if (!e) return;
+    const ms = this.clock.ms;
+    if (this.playUntil === null || ms < e.start || ms >= e.end) this.clock.setMs(e.start);
+    this.playUntil = e.end;
+    this.setTimeRate(ECLIPSE_RATE);
+  }
+
   /** Back to the real present at real-time rate. */
   timeToNow(): void {
+    this.playUntil = null;
+    useStore.getState().setEclipse(null);
     this.clock.resetToNow();
     this.publishTelemetry();
   }
@@ -699,6 +780,7 @@ export class Engine {
       pixelRatio: this.pixelRatio,
       quality: this.quality,
       skyBrightness: this.skyBrightness(),
+      sunlight: this.sunlight,
       skyVisible: this.skyVisible(),
     };
   }
@@ -734,6 +816,20 @@ export class Engine {
     return maxElev > -dip - 0.02;
   }
 
+  /** The Moon's shadow on Earth this frame, and the share of the Sun visible from the camera near Earth. */
+  private readonly earthShadows = createBodyShadows();
+  private sunlight = 1;
+
+  private updateEclipse(): void {
+    const earth = this.universe.get('earth');
+    findShadows(this.universe, earth, this.earthShadows);
+    const p = _skyRel.copy(this.camera.ecef).multiplyScalar(1e-3);
+    this.sunlight =
+      this.earthShadows.count > 0 && p.length() < earth.def.radiusKm + 500
+        ? sunlightAt(this.earthShadows, p)
+        : 1;
+  }
+
   /** Daylight sky factor from the camera's altitude and the Sun's elevation. */
   private skyBrightness(): number {
     const earth = this.universe.get('earth');
@@ -746,7 +842,8 @@ export class Engine {
     const t = (x: number, a: number, b: number) => Math.min(1, Math.max(0, (x - a) / (b - a)));
     const day = t(elev, -0.18, 0.05);
     const air = 1 - t(alt, 15_000, 90_000);
-    return day * day * (3 - 2 * day) * air;
+    // The sky stays bright until the Moon hides nearly all of the Sun; then the stars come out.
+    return day * day * (3 - 2 * day) * air * Math.sqrt(t(this.sunlight, 0.0005, 0.12));
   }
 
   private tick = (now: number): void => {
@@ -756,6 +853,12 @@ export class Engine {
 
     // 1. time & universe
     this.clock.tick(dt);
+    if (this.playUntil !== null && !this.clock.paused && this.clock.ms >= this.playUntil) {
+      if (this.clock.rate === ECLIPSE_RATE) {
+        this.clock.setMs(this.playUntil);
+        this.clock.paused = true;
+      } else this.playUntil = null;
+    }
     this.universe.update(this.clock.astro);
     // Navigation below converts this frame's positions into the anchor frame:
     // the cached anchor origin must already be this frame's (Earth moves
@@ -787,6 +890,7 @@ export class Engine {
     this.camera.updateDerived(this.universe);
 
     // 4. layers
+    this.updateEclipse();
     const ctx = this.frameContext(dt);
     this.solarLayer.earthGlobe.cloudOpacity = this.earthLayer.tiles.hasVisibleTiles
       ? 1 - this.earthLayer.tilesWeight
@@ -853,6 +957,10 @@ export class Engine {
       const k = 0.75 - 0.47 * smoothstep(Math.log10(2_000), Math.log10(150_000), la);
       setTileNightFloor(0.82 * k, 0.88 * k, 1.08 * k);
     }
+    // Light left in the Moon's umbra: a readable dusk at street level, near black from orbit.
+    const dusk = 0.16 - 0.125 * smoothstep(Math.log10(5_000), Math.log10(150_000), la);
+    setTileShadows(this.earthShadows, realistic ? 0.015 : dusk);
+    this.solarLayer.earthGlobe.setEclipseFloor(realistic ? 0.015 : dusk);
     this.postfx.autoExposure = !realistic;
     // How much of what we see is night: the sun's elevation under the camera
     // near the ground, the unlit share of the visible disc from orbit. The
@@ -860,7 +968,7 @@ export class Engine {
     // views stay at exactly 1 and deep space is never boosted.
     const sunEcef = _skyCorner.copy(earth.position).negate().normalize().applyMatrix3(earth.inverseRotation);
     const sinElev = _labelDir.copy(this.camera.ecef).normalize().dot(sunEcef);
-    const localNight = 1 - smoothstep(-0.12, 0.08, sinElev);
+    const localNight = 1 - smoothstep(-0.12, 0.08, sinElev) * smoothstep(0, 0.3, this.sunlight);
     const discNight = (1 - sinElev) / 2;
     const w = smoothstep(Math.log10(5e5), Math.log10(5e6), la);
     const night = (localNight * (1 - w) + discNight * w) * (1 - 0.8 * Math.min(1, skyBrightness / 0.3));

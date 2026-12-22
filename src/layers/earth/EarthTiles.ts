@@ -18,6 +18,7 @@ import {
   UnloadTilesPlugin,
   XYZTilesOverlay,
 } from '3d-tiles-renderer/plugins';
+import { SHADOW_GLSL, setShadowUniforms, shadowUniforms, type BodyShadows } from '../../engine/shadows';
 
 export type TilesSource = 'google' | 'imagery';
 
@@ -54,7 +55,16 @@ const TILE_UNIFORMS = {
    * it nearly black.
    */
   uNightFloor: { value: new Color(0.012, 0.016, 0.03) },
+  /** Light left in the Moon's umbra (the sky's twilight glow), as a share of daylight. */
+  uEclipseFloor: { value: new Color(0.05, 0.055, 0.075) },
+  ...shadowUniforms(),
 };
+
+/** The Moon's shadow on Earth and the light left inside it, for every tile material. */
+export function setTileShadows(sh: BodyShadows, floor: number): void {
+  setShadowUniforms(TILE_UNIFORMS, sh);
+  TILE_UNIFORMS.uEclipseFloor.value.setRGB(0.85 * floor, 0.95 * floor, 1.2 * floor);
+}
 
 /** Sets the night-side floor colour used by every tile material. */
 export function setTileNightFloor(r: number, g: number, b: number): void {
@@ -71,6 +81,8 @@ uniform vec3 uHazeColor;
 uniform float uExposure;
 uniform float uHazeScale;
 uniform vec3 uNightFloor;
+uniform vec3 uEclipseFloor;
+${SHADOW_GLSL}
 varying vec3 vSfWorld;
 float sfBayer(vec2 p) {
   // 4x4 ordered dither in [0,1)
@@ -96,7 +108,8 @@ const TILE_FRAG_MAIN = /* glsl */ `
   float sfDay = smoothstep(-0.10, 0.10, sfElev);
   vec3 sfTint = mix(vec3(1.0, 0.6, 0.38), vec3(1.0), smoothstep(0.02, 0.3, sfElev));
   float sfSun = mix(0.72, 1.0, smoothstep(0.0, 0.45, sfElev));
-  vec3 sfCol = gl_FragColor.rgb * uExposure * mix(uNightFloor, sfTint * sfSun, sfDay);
+  vec3 sfEclipse = uShadowCount > 0 ? mix(uEclipseFloor, vec3(1.0), sunVisible(sfP * 1e-3)) : vec3(1.0);
+  vec3 sfCol = gl_FragColor.rgb * uExposure * mix(uNightFloor, sfTint * sfSun * sfEclipse, sfDay);
   // Aerial perspective, metres. Photogrammetry already contains real haze, so
   // near the ground only distant terrain gets a little extra; from orbit the
   // full column is applied so tiles match the globe's atmosphere at hand-over.
@@ -107,7 +120,7 @@ const TILE_FRAG_MAIN = /* glsl */ `
   float sfNear = smoothstep(2000.0, 40000.0, sfDist);
   float sfScale = uHazeScale * mix(sfNear, 1.0, smoothstep(0.15, 0.6, uHazeScale));
   vec3 sfExt = exp(-(vec3(5.8e-6, 13.5e-6, 33.1e-6) * sfOdR + 2e-6 * sfOdM) * sfScale);
-  vec3 sfIn = uHazeColor * sfDay * (1.0 - sfExt);
+  vec3 sfIn = uHazeColor * sfEclipse * sfDay * (1.0 - sfExt);
   gl_FragColor.rgb = sfCol * sfExt + sfIn;
 `;
 

@@ -2,7 +2,7 @@ import { Matrix3, Quaternion, Vector3 } from 'three';
 import { Body, GeoMoon, HelioVector, JupiterMoons, RotationAxis, type AstroTime } from 'astronomy-engine';
 import { BODIES, type BodyDef, type BodyId } from '../data/bodies';
 import { EQJ_TO_ECL, ecefToEclipticMatrix, quaternionFromMatrix3, rotationZ } from './frames';
-import { METERS_PER_AU } from './units';
+import { METERS_PER_AU, SPEED_OF_LIGHT } from './units';
 
 const AE_BODY: Partial<Record<BodyId, Body>> = {
   sun: Body.Sun,
@@ -22,6 +22,8 @@ const AE_AXIS: Partial<Record<BodyId, Body>> = { ...AE_BODY, moon: Body.Moon };
 
 const DEG = Math.PI / 180;
 const J2000_MS = Date.UTC(2000, 0, 1, 12, 0, 0);
+/** Earth's mean orbital angular speed, rad/s (sidereal year). */
+const EARTH_MEAN_MOTION = (2 * Math.PI) / (365.25636 * 86_400);
 
 export interface BodyState {
   readonly def: BodyDef;
@@ -199,7 +201,14 @@ export class Universe {
 
     // 3. Moons.
     const earth = this.get('earth');
-    setFromAstroEqj(this.get('moon').position, GeoMoon(time)).add(earth.position);
+    const moon = this.get('moon').position;
+    setFromAstroEqj(moon, GeoMoon(time));
+    // Sunlight passes the Moon up to 1.3 s before or after it passes Earth, and both move at
+    // 30 km/s: place the Moon where that light meets it, so eclipse shadows fall where they
+    // are predicted (≈38 km; without it they would land about 40 s off).
+    const lead = moon.dot(earth.position) / earth.position.length() / SPEED_OF_LIGHT;
+    _v.set(-earth.position.y, earth.position.x, 0).multiplyScalar(EARTH_MEAN_MOTION * lead);
+    moon.add(_v).add(earth.position);
 
     const jupiter = this.get('jupiter');
     const jm = JupiterMoons(time);

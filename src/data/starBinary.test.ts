@@ -27,10 +27,10 @@ describe.runIf(existsSync(BIN))('stars.bin', () => {
   });
 
   it('has finite values everywhere', () => {
-    for (let i = 0; i < data.count * 3; i++) {
-      expect(Number.isFinite(data.positions[i])).toBe(true);
-      expect(Number.isFinite(data.velocities[i])).toBe(true);
-    }
+    // One assertion per array: half a million `expect` calls time out on a busy machine.
+    const n = data.count * 3;
+    expect(data.positions.subarray(0, n).every(Number.isFinite)).toBe(true);
+    expect(data.velocities.subarray(0, n).every(Number.isFinite)).toBe(true);
   });
 
   it('carries space velocities: Sirius moves ~18 km/s, the Sun not at all', () => {

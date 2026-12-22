@@ -1,5 +1,6 @@
 import { DoubleSide, Mesh, RingGeometry, ShaderMaterial, Vector3, type Texture } from 'three';
 import { LOGDEPTH_FRAG, LOGDEPTH_FRAG_PARS, LOGDEPTH_VERT, LOGDEPTH_VERT_PARS } from '../shared/glsl';
+import { SHADOW_GLSL, shadowUniforms } from '../../engine/shadows';
 import { SATURN_RING_GLSL, SATURN_RING_INNER_KM, SATURN_RING_OUTER_KM } from './ringProfile';
 
 /**
@@ -21,6 +22,7 @@ export class SaturnRings {
         uOpacity: { value: 1 },
         uMap: { value: map },
         uHasMap: { value: map ? 1 : 0 },
+        ...shadowUniforms(),
       },
       vertexShader: /* glsl */ `
         ${LOGDEPTH_VERT_PARS}
@@ -34,6 +36,7 @@ export class SaturnRings {
       fragmentShader: /* glsl */ `
         ${LOGDEPTH_FRAG_PARS}
         ${SATURN_RING_GLSL}
+        ${SHADOW_GLSL}
         uniform vec3 uSunDirBody;
         uniform vec3 uCamBody;
         uniform float uPlanetRadius;
@@ -60,6 +63,7 @@ export class SaturnRings {
           float b = dot(o, d);
           float c = dot(o, o) - uPlanetRadius * uPlanetRadius;
           float shadow = (b < 0.0 && b * b - c > 0.0) ? 0.04 : 1.0;
+          if (uShadowCount > 0) shadow *= sunVisible(vLocal);
           // Lit face vs. back-lit face (light diffuses through the ring)
           bool sameSide = sign(l.z) == sign(uCamBody.z - vLocal.z);
           float sunElev = abs(l.z);

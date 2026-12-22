@@ -244,6 +244,11 @@ export class StreetViewMode implements GestureHandler {
     requestAnimationFrame(fadeOut);
   }
 
+  /** Ends Street View at once, without the flight back up (the caller flies elsewhere). */
+  leaveNow(): void {
+    if (this.active) this.reset();
+  }
+
   private reset(): void {
     this.seq++;
     this.status = 'off';

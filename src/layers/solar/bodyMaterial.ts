@@ -1,6 +1,7 @@
 import { Color, ShaderMaterial, Vector3, type Texture } from 'three';
 import type { BodyId } from '../../data/bodies';
 import { LOGDEPTH_FRAG, LOGDEPTH_FRAG_PARS, LOGDEPTH_VERT, LOGDEPTH_VERT_PARS } from '../shared/glsl';
+import { SHADOW_GLSL, shadowUniforms } from '../../engine/shadows';
 import { SATURN_RING_GLSL } from './ringProfile';
 
 /** Procedural surface styles used when no real texture is available. */
@@ -61,7 +62,8 @@ export interface BodyMaterialOptions {
 /**
  * Lit body material: Lambert diffuse from the Sun's camera-relative position,
  * real texture when available or a procedural surface otherwise, atmosphere
- * rim, limb darkening for the Sun, ring shadows for Saturn.
+ * rim, limb darkening for the Sun, ring shadows for Saturn, and the shadows of
+ * neighbouring moons and planets.
  */
 export function createBodyMaterial(opts: BodyMaterialOptions): ShaderMaterial {
   const style = STYLES[opts.id] ?? { style: SurfaceStyle.Rocky };
@@ -81,8 +83,9 @@ export function createBodyMaterial(opts: BodyMaterialOptions): ShaderMaterial {
       uOpacity: { value: 1 },
       uSunDirBody: { value: new Vector3(1, 0, 0) },
       uRingShadow: { value: opts.ringShadow ? 1 : 0 },
+      ...shadowUniforms(),
     },
-    defines: { STYLE: style.style },
+    defines: { STYLE: style.style, EARTH_SHADOW: opts.id === 'moon' ? 1 : 0 },
     vertexShader: /* glsl */ `
       ${LOGDEPTH_VERT_PARS}
       varying vec3 vWorldPos;
@@ -104,6 +107,7 @@ export function createBodyMaterial(opts: BodyMaterialOptions): ShaderMaterial {
     fragmentShader: /* glsl */ `
       ${LOGDEPTH_FRAG_PARS}
       ${SATURN_RING_GLSL}
+      ${SHADOW_GLSL}
       uniform vec3 uSunPos;
       uniform vec3 uColor;
       uniform vec3 uColor2;
@@ -218,10 +222,26 @@ export function createBodyMaterial(opts: BodyMaterialOptions): ShaderMaterial {
             lit *= 1.0 - 0.85 * saturnRingOpacity(r);
           }
         }
-        vec3 col = base * lit * 1.1 + base * 0.002;
+        // Shadows of the other bodies of this system (eclipses, moon transits)
+        float sunFrac = 1.0;
+        vec3 refracted = vec3(0.0);
+        if (uShadowCount > 0 && ndl > -0.05) {
+          sunFrac = sunVisible(vLocalPos);
+          #if EARTH_SHADOW == 1
+            // Sunlight bent through Earth's atmosphere into the umbra: deep red near its
+            // centre, copper further out, a hint of ozone blue at the rim. Far brighter than
+            // life (≈1/10 000 of full moonlight), as a long exposure shows it.
+            vec3 a = shadowAngles(vLocalPos, uShadowCasters[0]);
+            float e = clamp(a.z / (a.y - a.x), 0.0, 1.3);
+            vec3 glow = mix(vec3(0.085, 0.015, 0.0055), vec3(0.24, 0.072, 0.03), smoothstep(0.15, 0.95, e));
+            glow = mix(glow, vec3(0.21, 0.13, 0.1), smoothstep(0.86, 1.06, e));
+            refracted = glow * (1.0 - sunFrac);
+          #endif
+        }
+        vec3 col = base * lit * 1.1 * (sunFrac + refracted) + base * 0.002;
         // Atmosphere rim (forward-lit)
         float rim = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 3.0);
-        col += uAtmoColor * uAtmoStrength * rim * smoothstep(-0.25, 0.3, ndl) * 0.6;
+        col += uAtmoColor * uAtmoStrength * rim * smoothstep(-0.25, 0.3, ndl) * 0.6 * sunFrac;
         gl_FragColor = vec4(col, uOpacity);
       }
     `,

@@ -159,7 +159,7 @@ src/
   - [x] 4. Spacecraft: ISS + Hubble (satellite.js, refreshed), JWST, Voyager 1/2,
         Gaia (JPL Horizons), with orbits / trajectories, labels, panels, search.
   - [x] 5. Coordinate grids: equatorial / ecliptic / galactic.
-  - [ ] 6. Eclipses and shadows + "Upcoming eclipses" list.
+  - [x] 6. Eclipses and shadows + "Upcoming eclipses" list.
   - [ ] 7. Relativistic aberration, Doppler shift and beaming in free flight.
   - [ ] 8. Photographic star glow, diffraction spikes, subtle lens flare.
   - [ ] 9. Star colour modes with a legend.
@@ -746,3 +746,30 @@ J2000)`; labels, search targets, fly-to, info-panel distances and the
     from ~100 km up (it used to keep tilt at every height). Long-press is touch
     only; the mouse has the button and P.
   - Tests: `globePrecision.test.ts`.
+- **Eclipses and shadows (Phase 9.6).**
+  - `src/engine/shadows.ts`: for a point, the share of the Sun's disc hidden by
+    another body, from the two angular radii and their separation. Umbra,
+    penumbra and antumbra all follow from it. The same maths is in TypeScript
+    (tests, sky brightness, dots) and GLSL (surfaces), in body-fixed km so
+    float32 is enough. `findShadows` picks the bodies of the same planetary
+    system whose penumbra reaches the target, at most four.
+  - Used for the Moon's shadow on Earth (globe, clouds, atmosphere, 3D tiles),
+    Earth's on the Moon, moons' shadows on their planets and on Saturn's rings,
+    planets' on their moons, and moons on each other. Shaders skip all of it
+    when nothing casts a shadow, which is nearly always.
+  - The Moon is placed where the sunlight now passing Earth meets it (up to
+    1.3 s of light time, about 38 km). That puts the shadow's axis within 5 km
+    of astronomy-engine's predictions; without it it was 35–40 km off.
+  - Earth's shadow uses 6,459 km (its lower air is opaque to grazing light).
+  - Choices for looks, not physics: the red of a total lunar eclipse is drawn
+    far brighter than real, and a little dusk light is left in the Moon's umbra
+    (less from orbit, almost none with Realistic lighting).
+  - In totality seen from near the ground the sky darkens, stars come out, the
+    twilight ring appears by itself from the scattering, the Sun's glare goes
+    and its corona shows.
+  - List: Time → Upcoming eclipses. All / Solar / Lunar, eight at a time from
+    the simulated date, earlier and later. Computed in the browser
+    (`src/engine/eclipses.ts`). Choosing one sets the clock to greatest
+    eclipse, paused, and flies above the shadow or to the Moon. A bar then
+    plays it from first to last contact at 10 min/s and stops there.
+  - Speeds 1 min/s, 10 min/s and 1 h/s added to the time panel.
