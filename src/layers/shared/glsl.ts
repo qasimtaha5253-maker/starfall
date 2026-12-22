@@ -1,14 +1,19 @@
+import { RELATIVITY_VERT_PARS } from '../../engine/relativity';
+
 /**
  * GLSL snippets shared by custom materials. Every custom material in Starfall
  * includes the logarithmic-depth chunks because the renderer runs with
- * `logarithmicDepthBuffer: true`.
+ * `logarithmicDepthBuffer: true`. The vertex chunk goes right after
+ * `gl_Position` is set and also applies relativistic aberration.
  */
 
 export const LOGDEPTH_VERT_PARS = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
+${RELATIVITY_VERT_PARS}
 `;
 export const LOGDEPTH_VERT = /* glsl */ `
+gl_Position = relAberrate(gl_Position);
 #include <logdepthbuf_vertex>
 `;
 export const LOGDEPTH_FRAG_PARS = /* glsl */ `

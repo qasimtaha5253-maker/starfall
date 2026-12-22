@@ -18,6 +18,7 @@ import {
   UnloadTilesPlugin,
   XYZTilesOverlay,
 } from '3d-tiles-renderer/plugins';
+import { RELATIVITY_VERT_PARS, VIEW_BOOST } from '../../engine/relativity';
 import { SHADOW_GLSL, setShadowUniforms, shadowUniforms, type BodyShadows } from '../../engine/shadows';
 
 export type TilesSource = 'google' | 'imagery';
@@ -58,6 +59,7 @@ const TILE_UNIFORMS = {
   /** Light left in the Moon's umbra (the sky's twilight glow), as a share of daylight. */
   uEclipseFloor: { value: new Color(0.05, 0.055, 0.075) },
   ...shadowUniforms(),
+  uViewBoost: VIEW_BOOST,
 };
 
 /** The Moon's shadow on Earth and the light left inside it, for every tile material. */
@@ -133,10 +135,10 @@ function patchTileMaterial(mat: Material): void {
     prev.call(mat, shader, renderer);
     Object.assign(shader.uniforms, TILE_UNIFORMS);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vSfWorld;')
+      .replace('#include <common>', `#include <common>\nvarying vec3 vSfWorld;\n${RELATIVITY_VERT_PARS}`)
       .replace(
         '#include <project_vertex>',
-        '#include <project_vertex>\nvSfWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+        '#include <project_vertex>\nvSfWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;\ngl_Position = relAberrate(gl_Position);',
       );
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${TILE_FRAG_PARS}`)

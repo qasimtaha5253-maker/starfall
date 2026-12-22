@@ -12,6 +12,7 @@ import {
   POINT_SPRITE_GLSL,
   SPRITE_SHAPE_GLSL,
 } from '../shared/glsl';
+import { DOPPLER_GLSL } from '../../engine/relativity';
 
 export interface StarData {
   /** Galactic xyz relative to the Sun, light-years (3 per star). */
@@ -73,6 +74,7 @@ export class StarsLayer extends Layer {
       vertexShader: /* glsl */ `
         ${LOGDEPTH_VERT_PARS}
         ${POINT_SPRITE_GLSL}
+        ${DOPPLER_GLSL}
         attribute float aAbsMag;
         attribute vec3 aColor;
         attribute float aFlags;
@@ -92,11 +94,21 @@ export class StarsLayer extends Layer {
           float dLy = length(mv.xyz);
           float dPc = max(dLy / 3.26156, 1e-12);
           float mag = aAbsMag + 5.0 * log(dPc) / log(10.0) - 5.0;
+          // At speed: stars ahead brighten (and faint ones come into view), those behind fade.
+          // A point also shrinks by 1/D² when its light is concentrated, which a sprite can't
+          // show. The colour pass brightens the whole screen, so its share is taken off again.
+          float screenGain = 1.0;
+          float beta2 = dot(uViewBoost, uViewBoost);
+          if (beta2 > 1e-7) {
+            float dop = (1.0 + dot(normalize(mv.xyz), uViewBoost)) / sqrt(1.0 - beta2);
+            mag -= 2.5 * log(max(relPlanckGain(0.55, 6000.0, dop) / (dop * dop), 1e-12)) / log(10.0);
+            screenGain = relScreenGain(0.55, 6000.0, dop);
+          }
           vec3 s = pointSpriteForMagnitude(mag, uLimitMag, uMinSize);
           float sunCut = mod(aFlags, 2.0) > 0.5 ? smoothstep(uSunCut * 0.5, uSunCut, dLy) : 1.0;
           vAlpha = s.y * uFade * sunCut * (abs(float(gl_VertexID) - uHideIndex) < 0.5 ? 0.0 : 1.0);
           gl_PointSize = vAlpha > 0.003 ? s.x * uPixelRatio : 0.0;
-          vColor = aColor * s.z;
+          vColor = aColor * s.z / max(screenGain, 0.05);
           ${LOGDEPTH_VERT}
         }
       `,

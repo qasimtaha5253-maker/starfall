@@ -31,7 +31,7 @@ export class FreeFlight implements GestureHandler {
   readonly stick = { x: 0, y: 0 };
   /** Vertical thrust from the mobile UI, −1..1. */
   lift = 0;
-  private readonly velocity = new Vector3(); // camera-local, m/s
+  readonly velocity = new Vector3(); // camera-local, m/s
   private yawRate = 0;
   private pitchRate = 0;
   /** Current speed (m/s) for the HUD. */

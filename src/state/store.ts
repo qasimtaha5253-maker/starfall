@@ -16,6 +16,9 @@ export interface Telemetry {
   pitch: number;
   /** m/s relative to the nearest body. */
   speed: number;
+  /** Free flight: speed the controls ask for (m/s) and the β = v/c the view is drawn for. */
+  flightSpeed: number;
+  beta: number;
   distanceFromEarth: number;
   distanceFromSun: number;
   fps: number;
@@ -75,6 +78,8 @@ export interface Overlays {
   /** Spacecraft icons and labels, and their orbits / trajectories. */
   spacecraft: boolean;
   spacecraftPaths: boolean;
+  /** Aberration, Doppler shift and beaming in free flight. */
+  relativity: boolean;
 }
 
 const OVERLAYS_KEY = 'starfall.overlays';
@@ -93,6 +98,7 @@ function loadOverlays(): Overlays {
     galacticGrid: false,
     spacecraft: true,
     spacecraftPaths: true,
+    relativity: true,
   };
   try {
     return { ...def, ...JSON.parse(localStorage.getItem(OVERLAYS_KEY) ?? '{}') };
@@ -167,6 +173,8 @@ export const useStore = create<StarfallState>()((set) => ({
     heading: 0,
     pitch: -90,
     speed: 0,
+    flightSpeed: 0,
+    beta: 0,
     distanceFromEarth: 0,
     distanceFromSun: 0,
     fps: 0,

@@ -173,7 +173,7 @@ export class MilkyWaySky {
       transparent: true,
       blending: AdditiveBlending,
     });
-    this.mesh = new Mesh(new SphereGeometry(1, 64, 32), this.displayMat);
+    this.mesh = new Mesh(new SphereGeometry(1, 160, 80), this.displayMat);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = -10;
     this.mesh.visible = false;

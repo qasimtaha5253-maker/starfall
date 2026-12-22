@@ -435,6 +435,25 @@ button {
   accent-color: var(--hud-cyan);
 }
 
+.ff-speed {
+  position: absolute;
+  left: 50%;
+  top: calc(env(safe-area-inset-top) + 66px);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 5px 12px;
+  font-size: 12px;
+  color: var(--hud-cyan);
+  white-space: nowrap;
+}
+
+.ff-beta {
+  font-size: 11px;
+  color: rgba(230, 251, 255, 0.75);
+}
+
 .ff-hint {
   position: absolute;
   left: 50%;
@@ -449,6 +468,10 @@ button {
 @media (max-width: 720px) {
   .ff-hint {
     display: none;
+  }
+
+  .ff-speed {
+    top: calc(env(safe-area-inset-top) + 112px);
   }
 }
 
