@@ -28,9 +28,9 @@ function recorder() {
 let el: HTMLDivElement;
 let input: InputManager;
 
-function send(type: string, id: number, x: number, y: number) {
+function send(type: string, id: number, x: number, y: number, pointerType = 'touch') {
   const e = new Event(type, { bubbles: true });
-  Object.assign(e, { pointerId: id, clientX: x, clientY: y, button: 0, pointerType: 'touch' });
+  Object.assign(e, { pointerId: id, clientX: x, clientY: y, button: 0, pointerType });
   el.dispatchEvent(e);
 }
 const down = (id: number, x: number, y: number) => send('pointerdown', id, x, y);
@@ -182,5 +182,22 @@ describe('touch input: one finger pans, two fingers zoom / rotate / tilt', () =>
     }
     expect(r.has('dragStart')).toBe(false);
     expect(r.has('pinch zoom')).toBe(true);
+  });
+});
+
+describe('mouse input', () => {
+  it('pausing before a drag does not cancel it (press-and-hold is for touch only)', () => {
+    const r = recorder();
+    let held = 0;
+    input.handler = { ...r.h, onLongPress: () => held++ };
+    send('pointerdown', 1, 100, 300, 'mouse');
+    wait(1500);
+    send('pointermove', 1, 140, 300, 'mouse');
+    send('pointerup', 1, 140, 300, 'mouse');
+    expect(held).toBe(0);
+    expect(r.calls).toEqual(['dragStart 100,300', 'drag', 'dragEnd']);
+    down(2, 100, 300);
+    wait(1500);
+    expect(held).toBe(1);
   });
 });

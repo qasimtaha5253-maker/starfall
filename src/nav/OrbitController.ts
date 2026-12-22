@@ -11,6 +11,7 @@ import {
   fromGeo,
   hitSurface,
   localFrame,
+  poseLocal,
   raisedHeight,
   stateFromCamera,
   toGeo,
@@ -29,7 +30,21 @@ export const MIN_ALTITUDE = 1.7;
 export const MAX_DISTANCE = 300 * METERS_PER_GLY;
 /** Within this many radii of the focused body's surface, the globe camera is in charge. */
 export const GLOBE_RANGE_RADII = 40;
-const INERTIA_HALF_LIFE = 0.22; // s
+const INERTIA_HALF_LIFE = 0.18; // s
+/** The throw after a drag is measured over this much of its end (ms)… */
+const THROW_WINDOW_MS = 100;
+/** …needs the pointer to have moved this recently (ms)… */
+const THROW_MAX_PAUSE_MS = 50;
+/** …and fades in between these speeds (px/s), so a careful drag stops exactly where it is let go. */
+const THROW_SPEED = [150, 600] as const;
+/** Faster flicks than this (px/s) throw no further. */
+const THROW_MAX_SPEED = 1500;
+/** Below this tilt limit the body is seen as a ball, and the view belongs on its centre. */
+const BALL_TILT = (38 * Math.PI) / 180;
+/** How quickly an off-centre globe glides to the middle once the user zooms or drags (1/s). */
+const RECENTRE_RESPONSE = 7;
+/** A globe this close to the middle (rad) counts as centred. */
+const CENTRED = 0.002;
 
 /** Minimum altitude above a body: eye height on rocky bodies, above cloud tops / photosphere otherwise. */
 export function minAltitudeFor(body: BodyState): number {
@@ -55,11 +70,14 @@ const TILT_PER_PX_MOUSE = 0.004;
 /**
  * Largest tilt (angle between the view and straight down, measured at the
  * target) for an altitude: near-horizontal at street level, progressively
- * more top-down higher up (as in Google Earth).
+ * more top-down higher up, and straight down once the whole globe is in view,
+ * which keeps it in the middle of the screen (as in Google Earth).
  */
-export function maxTiltFor(altitude: number): number {
-  const t = smoothstep(Math.log10(3_000), Math.log10(3_000_000), Math.log10(Math.max(altitude, 1)));
-  return ((88 - t * (88 - 35)) * Math.PI) / 180;
+export function maxTiltFor(altitude: number, radius = 6_371_000): number {
+  const a = Math.max(altitude, 1);
+  const t = smoothstep(Math.log10(3_000), Math.log10(3_000_000), Math.log10(a));
+  const far = smoothstep(Math.log(0.3), Math.log(1.6), Math.log(a / radius));
+  return ((88 - t * (88 - 35)) * (1 - far) * Math.PI) / 180;
 }
 
 /** Free-mode zoom target (deep space / far from bodies). */
@@ -93,12 +111,15 @@ const _north = new Vector3();
  *
  * - zoom (wheel / pinch): distance only; the target slides toward the point
  *   under the pointer so that point stays put. Heading and tilt never change.
- * - one-finger / left drag: moves the target over the surface (the globe
- *   turns), wherever the drag starts — on the ground it holds the grabbed
- *   point under the finger, on space beside the globe it turns the globe the
- *   same way by the same amount per pixel.
+ * - one-finger / left drag: moves the target over the surface. Near the
+ *   ground the grabbed point stays under the finger; with the whole globe in
+ *   view it turns like a desk globe, by the same angle per pixel wherever the
+ *   pointer is (on the globe, at its edge or on space beside it).
  * - twist / right-drag horizontal: heading only. Two-finger vertical drag /
  *   right-drag vertical: tilt only (clamped).
+ *
+ * With the whole globe in view it belongs in the middle of the screen: zooming
+ * or dragging glides an off-centre or tilted globe there ({@link stepRecentre}).
  *
  * The pose is rebuilt from that state every frame, so the horizon is level
  * by construction. Far out (deep space, no body on screen) the camera is
@@ -111,7 +132,10 @@ export class OrbitController implements GestureHandler {
   private zoomAt = { x: 0, y: 0 };
   private dragMode: DragMode = null;
   private inertia = { mode: null as DragMode, a: 0, b: 0 };
-  private lastDragTime = 0;
+  /** Recent drag motion (a, b in the drag mode's units; px of travel), for the throw at its end. */
+  private dragSamples: { t: number; a: number; b: number; px: number }[] = [];
+  /** Gliding the globe to the middle of the screen. */
+  private recentring = false;
   /** Globe camera state (null in free mode). */
   private globe: GlobeState | null = null;
   /** Pose last written from the globe state (to notice anyone else moving the camera). */
@@ -160,6 +184,7 @@ export class OrbitController implements GestureHandler {
     this.inertia.mode = null;
     this.dragMode = null;
     this.grabGeo = null;
+    this.recentring = false;
     this.globe = null;
     this.written = null;
   }
@@ -184,6 +209,7 @@ export class OrbitController implements GestureHandler {
     }
     this.pendingZoom = Math.max(-4, Math.min(4, this.pendingZoom + amount));
     this.zoomAt = { x, y };
+    this.recentreFor(amount < 0 ? 'out' : { x, y });
   }
 
   onDragStart(button: DragButton, x: number, y: number): void {
@@ -200,17 +226,16 @@ export class OrbitController implements GestureHandler {
       anchor: cam.anchor.body,
       globe: g ? { ...g, target: g.target.clone() } : null,
     };
-    this.lastDragTime = performance.now();
+    this.dragSamples = [{ t: performance.now(), a: 0, b: 0, px: 0 }];
+    const centring = this.recentreFor('drag');
     if (button === 'secondary') {
-      this.dragMode = g ? 'turn' : 'look';
+      this.dragMode = g || centring ? 'turn' : 'look';
       return;
     }
-    if (g) {
+    if (g || centring) {
       this.dragMode = 'globe';
-      const p = this.surfaceUnder(g, x, y);
-      this.grabGeo = p ? toGeo(g.body, p) : null;
-      this.grabRaised = p ? raisedHeight(g.body, p) : 0;
-      this.grabRef = p ? p.distanceTo(cameraLocal(g.body, cam, this.world.universe).pos) : 0;
+      this.grabGeo = null;
+      if (g) this.grab(g, x, y);
       return;
     }
     this.dragMode = this.world.deepFocus() ? 'orbit' : 'look';
@@ -218,16 +243,19 @@ export class OrbitController implements GestureHandler {
 
   onDrag(button: DragButton, x: number, y: number, dx: number, dy: number): void {
     if (!this.enabled) return;
-    const now = performance.now();
-    const dt = Math.max((now - this.lastDragTime) / 1000, 1 / 240);
-    this.lastDragTime = now;
+    const px = Math.hypot(dx, dy);
     if (this.dragMode === 'globe') {
       const g = this.ensureGlobe();
-      if (!g) return;
+      if (!g) {
+        // Still gliding to the middle: turn around the globe at the same rate.
+        const k = this.turnPerPixel(this.world.focusBody().altitude, this.world.focusBody().body.radius);
+        this.orbit(-dx * k, -dy * k);
+        return;
+      }
       const before = toGeo(g.body, g.target);
       this.globeDrag(g, x, y, dx, dy);
       const after = toGeo(g.body, g.target);
-      this.setInertia('globe', (after.lat - before.lat) / dt, wrapAngle(after.lon - before.lon) / dt);
+      this.sampleDrag(after.lat - before.lat, wrapAngle(after.lon - before.lon), px);
     } else if (this.dragMode === 'turn' || (button === 'secondary' && this.globe)) {
       const g = this.ensureGlobe();
       if (!g) return;
@@ -236,16 +264,16 @@ export class OrbitController implements GestureHandler {
     } else if (this.dragMode === 'orbit') {
       const k = this.radiansPerPixel();
       this.orbit(-dx * k, -dy * k);
-      this.setInertia('orbit', (-dx * k) / dt, (-dy * k) / dt);
+      this.sampleDrag(-dx * k, -dy * k, px);
     } else if (this.dragMode === 'look') {
       const k = this.radiansPerPixel() * 0.8;
       this.look(dx * k, dy * k);
-      this.setInertia('look', (dx * k) / dt, (dy * k) / dt);
+      this.sampleDrag(dx * k, dy * k, px);
     }
   }
 
   onDragEnd(): void {
-    if (performance.now() - this.lastDragTime > 80) this.inertia.mode = null;
+    this.throwFromDrag();
     this.dragMode = null;
     this.grabGeo = null;
   }
@@ -290,6 +318,7 @@ export class OrbitController implements GestureHandler {
     if (u.mode === 'zoom') {
       if (u.scale > 0 && u.scale !== 1) {
         const z = Math.log(u.scale) * 1.6;
+        this.recentreFor(z < 0 ? 'out' : this.zoomAt);
         if (Math.sign(z) !== Math.sign(this.pendingZoom) && this.pendingZoom !== 0) {
           this.pendingZoom = 0;
           this.resetPivot();
@@ -385,6 +414,8 @@ export class OrbitController implements GestureHandler {
       if (Math.abs(a) + Math.abs(b) < 1e-7) this.inertia.mode = null;
     }
 
+    if (this.recentring) this.stepRecentre(dt);
+
     // The globe rig (re-derived if anything else moved the camera) follows its
     // body's rotation and keeps clear of terrain.
     if (this.ensureGlobe()) this.apply(dt);
@@ -392,7 +423,12 @@ export class OrbitController implements GestureHandler {
   }
 
   get isMoving(): boolean {
-    return Math.abs(this.pendingZoom) > 1e-4 || this.inertia.mode !== null || this.dragMode !== null;
+    return (
+      Math.abs(this.pendingZoom) > 1e-4 ||
+      this.inertia.mode !== null ||
+      this.dragMode !== null ||
+      this.recentring
+    );
   }
 
   // ------------------------------------------------------------- globe rig
@@ -401,7 +437,9 @@ export class OrbitController implements GestureHandler {
    * The globe state for the camera as it is now — reused while nobody else
    * has moved the camera, else derived afresh (the target is the point on the
    * view's centre line: the ground, or its closest approach to the body).
-   * Null far out, near a dominant deep-sky object, or with the body off screen.
+   * Null far out, near a dominant deep-sky object, or while a body seen as a
+   * ball is off-centre: the rig has no roll, so taking over there would swing
+   * the whole view round. {@link stepRecentre} turns it to the middle first.
    */
   private ensureGlobe(): GlobeState | null {
     const world = this.world;
@@ -423,15 +461,85 @@ export class OrbitController implements GestureHandler {
       const horiz = loc.forward.clone().addScaledVector(up, -loc.forward.dot(up));
       if (horiz.lengthSq() < 1e-12) horiz.copy(loc.up);
       horiz.normalize();
-      const e = Math.PI / 2 - maxTiltFor(focus.altitude);
+      const e = Math.PI / 2 - maxTiltFor(focus.altitude, body.radius);
       const dir = horiz.multiplyScalar(Math.cos(e)).addScaledVector(up, -Math.sin(e));
       target = hitSurface(body, loc.pos, dir, Math.min(0, this.terrainLocalHeight(body)));
     }
     if (!target) return this.dropGlobe();
-    this.globe = stateFromCamera(body, target, loc.pos, loc.up);
+    const state = stateFromCamera(body, target, loc.pos, loc.up);
+    const limit = maxTiltFor(focus.altitude, body.radius);
+    if (limit < BALL_TILT) {
+      if (loc.forward.angleTo(_v.copy(loc.pos).negate()) <= CENTRED) {
+        // Centred: look straight down, keeping what is up on screen up.
+        state.tilt = 0;
+        const { up, east, north } = localFrame(body, target, _up, _east, _north);
+        const h = loc.up.clone().addScaledVector(up, -loc.up.dot(up));
+        state.heading = Math.atan2(h.dot(east), h.dot(north));
+      } else {
+        const roll = poseLocal(state).up.angleTo(loc.up);
+        if (!this.targetOnGround(state) || state.tilt > limit + 0.35 || roll > 0.03) return this.dropGlobe();
+      }
+    }
+    this.globe = state;
     this.globeSyncs++;
     this.apply();
     return this.globe;
+  }
+
+  /**
+   * The user is steering (zooming in at a point, zooming out, or dragging): if
+   * the nearby body is on screen as a ball but tilted or off-centre, start
+   * gliding it to the middle. Zooming out levels a tilted view a little
+   * earlier, so it arrives there gradually. Aiming at another body leaves the
+   * view alone.
+   */
+  private recentreFor(at: { x: number; y: number } | 'out' | 'drag'): boolean {
+    const world = this.world;
+    this.recentring = false;
+    if (world.deepFocus()) return false;
+    const { body, altitude, centre } = world.focusBody();
+    if (altitude > body.radius * GLOBE_RANGE_RADII) return false;
+    if (at !== 'out' && maxTiltFor(altitude, body.radius) >= BALL_TILT) return false;
+    if (typeof at === 'object') {
+      const dir = world.rayFromScreen(at.x, at.y);
+      const aimed = world.pick(world.camera.position, dir)?.body ?? world.snapTarget(dir, 28, body)?.body;
+      if (aimed && aimed !== body) return false;
+    }
+    const scr = world.projectToScreen(centre);
+    if (!scr) return false;
+    const d = centre.distanceTo(world.camera.position);
+    const rPx = body.radius / Math.sqrt(Math.max(d * d - body.radius ** 2, 1)) / this.centreRadiansPerPixel();
+    if (scr.x < -rPx || scr.y < -rPx || scr.x > world.width + rPx || scr.y > world.height + rPx) return false;
+    this.recentring = true;
+    return true;
+  }
+
+  /** One frame of the glide: a tilted globe levels out, an off-centre one is turned to in place. */
+  private stepRecentre(dt: number): void {
+    const world = this.world;
+    const { body, altitude, centre } = world.focusBody();
+    if (world.deepFocus() || altitude > body.radius * GLOBE_RANGE_RADII) {
+      this.recentring = false;
+      return;
+    }
+    const k = 1 - Math.exp(-RECENTRE_RESPONSE * dt);
+    const g = this.ensureGlobe();
+    if (g) {
+      const over = g.tilt - maxTiltFor(altitude, body.radius);
+      if (over > 1e-4) {
+        g.tilt -= over * k;
+        this.apply();
+      } else if (!this.pendingZoom) this.recentring = false;
+      return;
+    }
+    const cam = world.camera;
+    const fwd = cam.forward(new Vector3());
+    const to = centre.sub(cam.position).normalize();
+    const angle = fwd.angleTo(to);
+    if (angle < CENTRED / 2) return;
+    const step = Math.min(1, Math.max(k, (0.3 * dt) / angle));
+    _q.setFromUnitVectors(fwd, to);
+    cam.quaternion.premultiply(new Quaternion().slerp(_q, step)).normalize();
   }
 
   private dropGlobe(): null {
@@ -549,7 +657,7 @@ export class OrbitController implements GestureHandler {
     }
     const k = d1 / g.distance;
     const P = this.globePivot;
-    if (P && P.body === g.body) {
+    if (P && P.body === g.body && (z > 0 || this.ballness(g) === 0)) {
       tGeo.lat += (P.geo.lat - tGeo.lat) * (1 - k);
       tGeo.lon = wrapAngle(tGeo.lon + wrapAngle(P.geo.lon - tGeo.lon) * (1 - k));
       tGeo.h += (P.geo.h - tGeo.h) * (1 - k);
@@ -559,76 +667,113 @@ export class OrbitController implements GestureHandler {
     this.apply();
     if (P && P.body === g.body) {
       // On a curved body: nudge the target until the pivot is exactly under the pointer again.
-      for (let i = 0; i < 10; i++) {
+      // Zooming out to the whole globe lets go of it: the globe just shrinks, it does not roll away.
+      const hold = z < 0 ? 1 - this.ballness(g) : 1;
+      for (let i = 0; i < 10 && hold > 0; i++) {
         const Q = this.groundAt(g, x, y, P.raised);
         if (!Q) break;
         const q = toGeo(g.body, Q);
         const dLat = P.geo.lat - q.lat;
         const dLon = wrapAngle(P.geo.lon - q.lon);
         if (Math.abs(dLat) + Math.abs(dLon) < 1e-14) break;
-        this.moveTarget(g, dLat, dLon);
+        this.moveTarget(g, dLat * hold, dLon * hold);
+        if (hold < 1) break;
       }
     }
     return true;
   }
 
+  /** 0 near the ground … 1 with the whole globe in view. */
+  private ballness(g: GlobeState): number {
+    return smoothstep(0.5, 1.5, this.world.altitudeAbove(g.body) / g.body.radius);
+  }
+
+  /** Remembers the ground point under the pointer: what the drag holds on to. */
+  private grab(g: GlobeState, x: number, y: number): void {
+    const p = this.surfaceUnder(g, x, y);
+    this.grabGeo = p ? toGeo(g.body, p) : null;
+    this.grabRaised = p ? raisedHeight(g.body, p) : 0;
+    this.grabRef = p ? p.distanceTo(cameraLocal(g.body, this.world.camera, this.world.universe).pos) : 0;
+  }
+
   /**
-   * One-finger drag: the globe turns under the finger. On the ground the
-   * grabbed point follows the finger (ground speed capped near the horizon);
-   * on space beside the globe the target moves by the same amount per pixel as
-   * at the screen centre, in the same direction.
+   * One-finger drag. Near the ground the grabbed point follows the finger
+   * (ground speed capped near the horizon); with the whole globe in view, or
+   * off its edge, it turns by a fixed angle per pixel; in between, a blend.
+   * Whenever the grabbed point is not held exactly, the point now under the
+   * finger is grabbed instead, so a shortfall never comes back as a lurch.
    */
   private globeDrag(g: GlobeState, x: number, y: number, dx: number, dy: number): void {
+    const ball = this.ballness(g);
     const G = this.grabGeo;
-    if (G && this.targetOnGround(g)) {
-      const start = toGeo(g.body, g.target);
-      let ok = false;
-      for (let i = 0; i < 3; i++) {
+    const start = toGeo(g.body, g.target);
+    let exact: { lat: number; lon: number } | null = null;
+    let capped = false;
+    if (G && ball < 1 && this.targetOnGround(g)) {
+      for (let i = 0; i < 6; i++) {
         const Q = this.groundAt(g, x, y, this.grabRaised);
-        if (!Q) break;
-        ok = true;
+        if (!Q) {
+          exact = null;
+          break;
+        }
         const q = toGeo(g.body, Q);
         const dLat = G.lat - q.lat;
         const dLon = wrapAngle(G.lon - q.lon);
+        exact = { lat: 0, lon: 0 };
         if (Math.abs(dLat) + Math.abs(dLon) < 1e-14) break;
         this.moveTarget(g, dLat, dLon);
       }
-      if (ok) {
-        // Cap the step: a pixel near the horizon spans kilometres.
+      if (exact) {
         const now = toGeo(g.body, g.target);
-        const dLat = now.lat - start.lat;
-        const dLon = wrapAngle(now.lon - start.lon);
-        const step = Math.hypot(dLat, dLon * Math.cos(start.lat));
+        exact.lat = now.lat - start.lat;
+        exact.lon = wrapAngle(now.lon - start.lon);
+        // Cap the step: a pixel near the horizon spans kilometres.
+        const step = Math.hypot(exact.lat, exact.lon * Math.cos(start.lat));
         const alt = Math.max(this.world.altitudeAbove(g.body), MIN_ALTITUDE);
         const ref = Math.max(alt, Math.min(this.grabRef, alt * 8));
-        const R = g.body.radius + start.h;
-        const maxStep = (2.5 * ref * this.radiansPerPixel() * Math.max(Math.hypot(dx, dy), 1)) / R;
+        // …and at the edge of a globe in view it would race: allow less there.
+        const most = 2.5 - 1.2 * smoothstep(0.2, 0.8, alt / g.body.radius);
+        const maxStep =
+          (most * ref * this.radiansPerPixel() * Math.max(Math.hypot(dx, dy), 1)) / (g.body.radius + start.h);
         if (step > maxStep) {
-          start.lat += (dLat * maxStep) / step;
-          start.lon = wrapAngle(start.lon + (dLon * maxStep) / step);
-          fromGeo(g.body, start, g.target);
-          this.apply();
+          capped = true;
+          exact.lat *= maxStep / step;
+          exact.lon *= maxStep / step;
         }
-        return;
       }
+      fromGeo(g.body, start, g.target);
     }
-    this.pixelDrag(g, dx, dy);
+    const even = this.evenTurn(g, dx, dy, ball);
+    const w = exact ? ball : 1;
+    this.moveTarget(
+      g,
+      even.lat * w + (exact?.lat ?? 0) * (1 - w),
+      even.lon * w + (exact?.lon ?? 0) * (1 - w),
+    );
+    if (w > 0 || capped) this.grab(g, x, y);
   }
 
-  /** Moves the target as if the finger dragged the ground at the screen centre. */
-  private pixelDrag(g: GlobeState, dx: number, dy: number): void {
-    const { up, east, north } = localFrame(g.body, g.target, _up, _east, _north);
-    const h = _v.copy(north).multiplyScalar(Math.cos(g.heading)).addScaledVector(east, Math.sin(g.heading));
-    const right = _v2.crossVectors(h, up).normalize();
-    const mpp = g.distance * this.radiansPerPixel();
+  /** The target's step for a drag of (dx, dy) px that turns the globe evenly, whatever is under the pointer. */
+  private evenTurn(g: GlobeState, dx: number, dy: number, ball: number): { lat: number; lon: number } {
+    const k = this.turnPerPixel(g.distance, Math.max(g.target.length(), 1));
+    const sin = Math.sin(g.heading);
+    const cos = Math.cos(g.heading);
     // Content follows the finger: the target moves the opposite way.
-    const move = _axis
-      .copy(right)
-      .multiplyScalar(-dx * mpp)
-      .addScaledVector(h, dy * mpp);
-    const geo = toGeo(g.body, g.target);
-    const r = Math.max(g.target.length(), 1);
-    this.moveTarget(g, move.dot(north) / r, move.dot(east) / (r * Math.max(Math.cos(geo.lat), 0.02)));
+    const north = (dy * cos + dx * sin) * k;
+    const east = (dy * sin - dx * cos) * k;
+    // Close to a pole, a sideways drag of the whole globe must not spin it round.
+    const minCos = 0.02 + 0.48 * ball;
+    return { lat: north, lon: east / Math.max(Math.cos(toGeo(g.body, g.target).lat), minCos) };
+  }
+
+  /**
+   * Turn per pixel (rad) that keeps the middle of a body under the pointer
+   * from `distance` above it — limited, so a small far-away globe never spins
+   * more than about half a turn across the screen.
+   */
+  private turnPerPixel(distance: number, radius: number): number {
+    const most = (1.3 * Math.PI) / Math.min(this.world.width, this.world.height);
+    return Math.min((distance * this.centreRadiansPerPixel()) / radius, most);
   }
 
   /** Heading only (radians; positive turns the view to the right). */
@@ -646,7 +791,7 @@ export class OrbitController implements GestureHandler {
     const alt = Math.max(this.world.altitudeAbove(g.body), MIN_ALTITUDE);
     const clear = this.minAltitudeHere(g.body) - toGeo(g.body, g.target).h + 0.3;
     const groundLimit = Math.acos(Math.max(-1, Math.min(1, clear / Math.max(g.distance, 1e-3))));
-    const max = Math.min(maxTiltFor(alt), groundLimit);
+    const max = Math.min(maxTiltFor(alt, g.body.radius), groundLimit);
     let t = g.tilt + dTilt;
     if (dTilt > 0) t = Math.min(t, Math.max(max, g.tilt)); // never further past the limit
     t = Math.max(0, t);
@@ -815,17 +960,44 @@ export class OrbitController implements GestureHandler {
 
   // ---------------------------------------------------------------- helpers
 
-  private setInertia(mode: DragMode, a: number, b: number): void {
-    if (this.inertia.mode === mode) {
-      this.inertia.a = this.inertia.a * 0.5 + a * 0.5;
-      this.inertia.b = this.inertia.b * 0.5 + b * 0.5;
-    } else {
-      this.inertia = { mode, a, b };
+  private sampleDrag(a: number, b: number, px: number): void {
+    const t = performance.now();
+    this.dragSamples.push({ t, a, b, px });
+    // Keep one sample older than the window: it marks where the window starts.
+    while (this.dragSamples.length > 2 && this.dragSamples[1].t < t - THROW_WINDOW_MS)
+      this.dragSamples.shift();
+  }
+
+  /** Inertia from the last moments of the drag (averaged: single events are far too noisy). */
+  private throwFromDrag(): void {
+    const s = this.dragSamples;
+    const now = performance.now();
+    this.dragSamples = [];
+    this.inertia.mode = null;
+    if (s.length < 2 || !this.dragMode || this.dragMode === 'turn') return;
+    if (now - s[s.length - 1].t > THROW_MAX_PAUSE_MS) return;
+    const span = Math.max(now - s[0].t, 40) / 1000;
+    let a = 0;
+    let b = 0;
+    let px = 0;
+    for (const m of s.slice(1)) {
+      a += m.a;
+      b += m.b;
+      px += m.px;
     }
+    const speed = px / span;
+    const f =
+      (smoothstep(THROW_SPEED[0], THROW_SPEED[1], speed) * Math.min(1, THROW_MAX_SPEED / speed)) / span;
+    if (speed > 0 && f > 0) this.inertia = { mode: this.dragMode, a: a * f, b: b * f };
   }
 
   private radiansPerPixel(): number {
     return (this.world.camera.fovY * Math.PI) / 180 / this.world.height;
+  }
+
+  /** Angle of one pixel at the middle of the screen (the average pixel's is smaller). */
+  private centreRadiansPerPixel(): number {
+    return (2 * Math.tan((this.world.camera.fovY * Math.PI) / 360)) / this.world.height;
   }
 
   private rotateCameraAbout(pivot: Vector3, axis: Vector3, angle: number): void {
