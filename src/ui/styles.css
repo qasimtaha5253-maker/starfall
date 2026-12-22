@@ -1572,6 +1572,138 @@ button {
   color: var(--text);
 }
 
+/* ---------- eclipses ---------- */
+.eclipse-open {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--hud-cyan);
+  font: 500 13px var(--font-ui);
+  cursor: pointer;
+}
+
+.eclipse-filter {
+  padding: 0;
+}
+
+.eclipse-filter button {
+  flex: 1;
+  min-width: 0;
+}
+
+.eclipse-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.eclipse-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.eclipse-item:hover {
+  background: rgba(95, 243, 255, 0.08);
+}
+
+.eclipse-item.active {
+  border-color: rgba(95, 243, 255, 0.45);
+  background: rgba(95, 243, 255, 0.1);
+}
+
+.eclipse-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+}
+
+.eclipse-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.eclipse-title {
+  font-size: 13.5px;
+}
+
+.eclipse-date {
+  font-size: 12px;
+  color: var(--hud-cyan);
+}
+
+.eclipse-detail {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: rgba(230, 251, 255, 0.65);
+}
+
+.eclipse-pages .time-now {
+  flex: 1;
+}
+
+.eclipse-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 16px);
+  padding: 5px 12px 5px 6px;
+  border-radius: 999px;
+  pointer-events: auto;
+}
+
+.eclipse-play {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--glass-border);
+  border-radius: 50%;
+  background: rgba(95, 243, 255, 0.12);
+  color: var(--hud-cyan);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.eclipse-info {
+  display: flex;
+  flex-direction: column;
+  min-height: 44px;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text);
+  font-family: var(--font-ui);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.eclipse-bar .link {
+  min-height: 44px;
+  margin-left: 0;
+}
+
 /* ---------- phones: menus and drawers are bottom sheets below the search bar ---------- */
 @media (max-width: 640px) {
   .time-panel,

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useStore } from '../state/store';
 import { getEngine } from '../state/engineApi';
 import {
@@ -8,6 +9,7 @@ import {
   formatFromNow,
   formatRate,
 } from '../engine/time';
+import { EclipseBar, EclipseList } from './EclipseList';
 
 const MS_PER_YEAR = SECONDS_PER_YEAR * 1000;
 const LOG_SPAN = Math.log10(DEEP_TIME_YEARS + 1);
@@ -30,11 +32,19 @@ function offNow(t: { simTime: number; rate: number; paused: boolean; realTime: n
 /** Time panel: epoch, Now, play / pause, direction, rate presets and a ±1 Myr scrubber. */
 export function TimePanel() {
   const t = useStore((s) => s.time);
+  // Coming back while visiting an eclipse returns to the list.
+  const [eclipses, setEclipses] = useState(() => useStore.getState().eclipse !== null);
   const close = () => useStore.getState().setTimeOpen(false);
   const e = getEngine();
   const forward = t.rate >= 0;
   const absRate = Math.abs(t.rate);
   const yearsFromNow = (t.simTime - t.realTime) / MS_PER_YEAR;
+  if (eclipses)
+    return (
+      <div className="time-panel panel" role="dialog" aria-label="Upcoming eclipses">
+        <EclipseList onBack={() => setEclipses(false)} />
+      </div>
+    );
   return (
     <div className="time-panel panel" role="dialog" aria-label="Time">
       <header className="sheet-head">
@@ -90,6 +100,10 @@ export function TimePanel() {
           </button>
         ))}
       </div>
+      <button className="eclipse-open" onClick={() => setEclipses(true)}>
+        <span>Upcoming eclipses</span>
+        <span aria-hidden="true">›</span>
+      </button>
       <label className="time-scrub">
         <span className="layers-hint">Jump through time (±1 million years)</span>
         <input
@@ -135,6 +149,10 @@ export function TimePanel() {
 export function TimePill() {
   const t = useStore((s) => s.time);
   const open = useStore((s) => s.timeOpen);
+  const eclipse = useStore((s) => s.eclipse);
+  // While the clock is around the eclipse being visited, its own bar takes the pill's place.
+  if (eclipse && t.simTime > eclipse.start - 43_200_000 && t.simTime < eclipse.end + 43_200_000)
+    return <EclipseBar eclipse={eclipse} />;
   if (!offNow(t) || open) return null;
   return (
     <div className="time-pill glass mono" role="status">

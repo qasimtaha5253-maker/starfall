@@ -1,3 +1,5 @@
+import { SHADOW_GLSL } from '../../engine/shadows';
+
 /**
  * Single-scattering Rayleigh + Mie atmosphere (Nishita-style ray march),
  * evaluated in "planet space": kilometres, origin at Earth's centre, body-fixed
@@ -11,7 +13,10 @@ export const RAYLEIGH_BETA = [5.8e-3, 13.5e-3, 33.1e-3] as const;
 export const MIE_BETA = 4e-3;
 
 export const ATMOSPHERE_GLSL = /* glsl */ `
+${SHADOW_GLSL}
 uniform float uPlanetRadius;
+// a/b: planet space → body-fixed km divides z by this.
+uniform float uPlanetZScale;
 uniform float uAtmosRadius;
 uniform vec3 uSunDirPlanet;
 uniform float uSunIntensity;
@@ -70,6 +75,8 @@ vec4 scatter(vec3 o, vec3 d, float tStart, float tEnd, int steps, int lightSteps
     vec2 odSun = sunOpticalDepth(p, lightSteps);
     vec3 tau = BETA_R * (odView.x + odSun.x) + BETA_M * 1.1 * (odView.y + odSun.y);
     vec3 att = exp(-tau);
+    // Air in the Moon's shadow scatters less: twilight all around the horizon in totality.
+    if (uShadowCount > 0) att *= sunVisible(p / vec3(1.0, 1.0, uPlanetZScale));
     sumR += dens.x * att;
     sumM += dens.y * att;
   }

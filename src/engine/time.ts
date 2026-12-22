@@ -22,6 +22,9 @@ export const SECONDS_PER_YEAR = MS_PER_JULIAN_YEAR / 1000;
 /** Time-rate presets (simulated seconds per real second). */
 export const TIME_RATES = [
   { rate: 1, label: 'Real time', short: '1×' },
+  { rate: 60, label: '1 min/s', short: '1 min/s' },
+  { rate: 600, label: '10 min/s', short: '10 min/s' },
+  { rate: 3_600, label: '1 h/s', short: '1 h/s' },
   { rate: 86_400, label: '1 day/s', short: '1 d/s' },
   { rate: SECONDS_PER_YEAR, label: '1 yr/s', short: '1 yr/s' },
   { rate: 100 * SECONDS_PER_YEAR, label: '100 yr/s', short: '100 yr/s' },

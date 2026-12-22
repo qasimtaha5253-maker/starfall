@@ -22,6 +22,7 @@ import {
 } from 'three';
 import { loadTexture } from '../../data/assets';
 import { WGS84_A, WGS84_B } from '../../engine/frames';
+import { setShadowUniforms, shadowUniforms, type BodyShadows } from '../../engine/shadows';
 import { createEllipsoidGeometry } from '../shared/ellipsoid';
 import { LOGDEPTH_FRAG, LOGDEPTH_FRAG_PARS, LOGDEPTH_VERT, LOGDEPTH_VERT_PARS } from '../shared/glsl';
 import { ATMOSPHERE_GLSL, ATMOSPHERE_RADIUS_KM } from '../earth/atmosphereGlsl';
@@ -36,6 +37,8 @@ const _v = new Vector3();
 function sharedUniforms() {
   return {
     uPlanetRadius: { value: A_KM },
+    uPlanetZScale: { value: Z_SCALE },
+    ...shadowUniforms(),
     uAtmosRadius: { value: A_KM + ATMOSPHERE_RADIUS_KM },
     uSunDirPlanet: { value: new Vector3(1, 0, 0) },
     uSunIntensity: { value: 13 },
@@ -45,6 +48,8 @@ function sharedUniforms() {
     uOpacity: { value: 1 },
     /** Night-side ambient ("moonlight"); zero for realistic lighting. */
     uAmbient: { value: new Vector3(0, 0, 0) },
+    /** Light left inside the Moon's umbra, as a share of daylight. */
+    uEclipseFloor: { value: new Vector3() },
   };
 }
 
@@ -122,6 +127,7 @@ export class EarthGlobe {
         uniform sampler2D uDay;
         uniform sampler2D uNight;
         uniform vec3 uAmbient;
+        uniform vec3 uEclipseFloor;
         uniform float uLightsGain;
         uniform sampler2D uClouds;
         uniform sampler2D uWater;
@@ -144,6 +150,7 @@ export class EarthGlobe {
           float cloud = uHasTex > 0.5 ? smoothstep(0.08, 0.9, texture2D(uClouds, vUv).r) : 0.0;
 
           vec3 sunCol = vSunCol;
+          if (uShadowCount > 0 && ndl > -0.05) sunCol *= mix(uEclipseFloor, vec3(1.0), sunVisible(vPosBody));
           float diffuse = max(ndl, 0.0);
           vec3 lit = day * diffuse * sunCol * 2.0 * (1.0 - 0.45 * cloud);
 
@@ -190,6 +197,7 @@ export class EarthGlobe {
         uniform float uCloudOpacity;
         uniform vec3 uSunDirBody;
         uniform vec3 uAmbient;
+        uniform vec3 uEclipseFloor;
         varying vec3 vNormalBody;
         varying vec3 vPosBody;
         varying vec2 vUv;
@@ -201,6 +209,7 @@ export class EarthGlobe {
           vec3 n = normalize(vNormalBody);
           float ndl = dot(n, normalize(uSunDirBody));
           vec3 sunCol = vSunCol;
+          if (uShadowCount > 0 && ndl > -0.05) sunCol *= mix(uEclipseFloor, vec3(1.0), sunVisible(vPosBody));
           vec3 col = vec3(1.0) * sunCol * (max(ndl, 0.0) * 1.5 + 0.004)
             + uAmbient * 0.8 * (1.0 - smoothstep(-0.05, 0.3, ndl));
           gl_FragColor = vec4(col * c, c * uCloudOpacity);
@@ -364,6 +373,15 @@ export class EarthGlobe {
     if (realistic) u.uAmbient.value.set(0, 0, 0);
     else u.uAmbient.value.set(0.07, 0.085, 0.13);
     u.uLightsGain.value = realistic ? 1 : 1.5;
+  }
+
+  /** The Moon's shadow on Earth, if it touches it. */
+  setShadows(sh: BodyShadows): void {
+    setShadowUniforms(this.uniforms, sh);
+  }
+
+  setEclipseFloor(f: number): void {
+    this.uniforms.uEclipseFloor.value.set(0.85 * f, 0.95 * f, 1.2 * f);
   }
 
   /**

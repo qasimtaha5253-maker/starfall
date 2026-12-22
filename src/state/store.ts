@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { Eclipse } from '../engine/eclipses';
 
 /** Live camera/scene telemetry published by the engine at ~10 Hz. */
 export interface Telemetry {
@@ -136,6 +137,12 @@ export interface StarfallState {
   setLayersOpen: (open: boolean) => void;
   time: TimeState;
   setTime: (t: TimeState) => void;
+  /** The eclipse being visited from the "Upcoming eclipses" list. */
+  eclipse: Eclipse | null;
+  setEclipse: (e: Eclipse | null) => void;
+  /** Date the eclipse list started from when that eclipse was chosen (Unix ms). */
+  eclipseListFrom: number;
+  setEclipseListFrom: (ms: number) => void;
   timeOpen: boolean;
   setTimeOpen: (open: boolean) => void;
   /** Street View mode UI state. */
@@ -222,6 +229,10 @@ export const useStore = create<StarfallState>()((set) => ({
         Math.abs(o.solarTime - time.solarTime) < 1_000;
       return same ? s : { time };
     }),
+  eclipse: null,
+  setEclipse: (eclipse) => set({ eclipse }),
+  eclipseListFrom: 0,
+  setEclipseListFrom: (eclipseListFrom) => set({ eclipseListFrom }),
   timeOpen: false,
   setTimeOpen: (timeOpen) =>
     set(timeOpen ? { timeOpen, layersOpen: false, bookmarksOpen: false } : { timeOpen }),

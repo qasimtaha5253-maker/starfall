@@ -7,12 +7,20 @@ import type { BodyState, Universe } from '../../engine/Universe';
 import { bodyLodWeights, logFadeIn, logFadeOut, projectedRadiusPx } from '../../engine/lod';
 import { pointSpriteForMagnitude, reflectedMagnitude, SUN_APPARENT_MAG_1AU } from '../../engine/photometry';
 import { METERS_PER_AU, METERS_PER_KM, METERS_PER_LY } from '../../engine/units';
+import {
+  createBodyShadows,
+  findShadows,
+  setShadowUniforms,
+  sunlightAt,
+  type ShadowUniforms,
+} from '../../engine/shadows';
 import { createEllipsoidGeometry } from '../shared/ellipsoid';
 import { PointSprites } from '../shared/PointSprites';
 import { AsteroidBelt } from './AsteroidBelt';
 import { createBodyMaterial } from './bodyMaterial';
 import { EarthGlobe } from './EarthGlobe';
 import { OrbitLines } from './OrbitLines';
+import { SATURN_RING_OUTER_KM } from './ringProfile';
 import { SaturnRings } from './SaturnRings';
 import { SmallBodies } from './SmallBodies';
 import { SunCorona } from './SunCorona';
@@ -49,6 +57,9 @@ const _sunRel = new Vector3();
 const _color = new Color();
 const _sunDir = new Vector3();
 const _tmp = new Vector3();
+const _shadows = createBodyShadows();
+const _ringShadows = createBodyShadows();
+const _centre = new Vector3();
 
 /**
  * Solar-System layer: heliocentric ecliptic J2000 frame, kilometres.
@@ -183,7 +194,10 @@ export class SolarSystemLayer extends Layer {
       b.group.visible = w.mesh > 0.001 || s.id === 'sun' || s.id === 'saturn';
       _sunDir.copy(s.position).negate().normalize(); // body → Sun (ecliptic)
 
+      findShadows(universe, s, _shadows);
+
       if (s.id === 'earth') {
+        this.earthGlobe.setShadows(_shadows);
         if (b.group.visible)
           this.earthGlobe.update(
             _tmp.copy(_rel).multiplyScalar(1 / METERS_PER_KM),
@@ -198,11 +212,14 @@ export class SolarSystemLayer extends Layer {
           u.uSunPos.value.copy(_sunRel).multiplyScalar(-1 / METERS_PER_KM);
           u.uSunDirBody.value.copy(_sunDir).applyMatrix3(s.inverseRotation);
           u.uOpacity.value = w.mesh;
+          setShadowUniforms(u as unknown as ShadowUniforms, _shadows);
           b.material.transparent = w.mesh < 0.999;
         }
       }
 
       if (s.id === 'saturn') {
+        findShadows(universe, s, _ringShadows, SATURN_RING_OUTER_KM);
+        setShadowUniforms(this.rings.material.uniforms as unknown as ShadowUniforms, _ringShadows);
         this.rings.update(
           _tmp.copy(_sunDir).applyMatrix3(s.inverseRotation),
           _rel
@@ -214,8 +231,9 @@ export class SolarSystemLayer extends Layer {
         );
       }
       if (s.id === 'sun') {
-        // Corona visible when the Sun is resolved.
-        this.corona.update(s.def.radiusKm, logFadeIn(b.radiusPx, 1.5, 6) * 0.55);
+        // Corona visible when the Sun is resolved, and in full once the Moon hides the disc.
+        const totality = 1 - Math.min(1, ctx.sunlight * 50);
+        this.corona.update(s.def.radiusKm, Math.max(logFadeIn(b.radiusPx, 1.5, 6), 1.6 * totality) * 0.55);
       }
 
       // Impostor
@@ -227,10 +245,19 @@ export class SolarSystemLayer extends Layer {
         const toCam = _tmp.copy(_rel).divideScalar(d);
         const phase = Math.acos(Math.min(1, Math.max(-1, -toCam.dot(s.position) / bodyToSun)));
         mag = reflectedMagnitude(s.radius, s.def.albedo, bodyToSun, d, phase);
+        // A moon inside its planet's shadow goes dark (ours keeps a dim copper glow).
+        if (_shadows.count > 0) {
+          const lit = sunlightAt(_shadows, _centre);
+          mag -= 2.5 * Math.log10(Math.max(lit, s.id === 'moon' ? 0.02 : 1e-4));
+        }
       }
       const sprite = pointSpriteForMagnitude(mag, 6.5, 2.2);
       _color.set(s.def.color).convertSRGBToLinear();
-      const intensity = sprite.intensity * (s.id === 'sun' ? 4 : 1);
+      // The Sun's glare goes with its disc in a solar eclipse, leaving the corona around the Moon.
+      let glare = s.id === 'sun' ? Math.sqrt(ctx.sunlight) : 1;
+      // The new Moon in front of it is a black disc, not a dot of light.
+      if (s.id === 'moon' && ctx.sunlight < 1) glare = 0;
+      const intensity = sprite.intensity * (s.id === 'sun' ? 4 * glare : 1);
       // Daylight sky hides faint dots (but not the Sun or the Moon).
       const sky = s.id === 'sun' || s.id === 'moon' ? 1 : 1 - 0.95 * ctx.skyBrightness;
       this.impostors.set(
@@ -242,7 +269,7 @@ export class SolarSystemLayer extends Layer {
         _color.g * intensity,
         _color.b * intensity,
         Math.max(sprite.size, Math.min(b.radiusPx * 2.5, 40)),
-        sprite.alpha * w.point * sky,
+        sprite.alpha * w.point * sky * glare,
       );
     }
     this.impostors.commit(ctx.pixelRatio);
