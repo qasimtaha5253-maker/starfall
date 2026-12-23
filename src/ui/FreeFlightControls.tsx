@@ -31,9 +31,7 @@ export function FreeFlightControls() {
           </div>
         </>
       ) : (
-        <div className="ff-hint glass mono">
-          Click to look · WASD move · Space/C up/down · Q/E roll · Shift boost · wheel throttle · Esc exit
-        </div>
+        <FlightHint />
       )}
       <FlightSpeed />
       <label className="ff-throttle glass">
@@ -49,6 +47,24 @@ export function FreeFlightControls() {
         />
       </label>
     </div>
+  );
+}
+
+/** Until the view is clicked the mouse is a normal pointer; afterwards it steers. */
+function FlightHint() {
+  const [steering, setSteering] = useState(() => document.pointerLockElement !== null);
+  useEffect(() => {
+    const on = () => setSteering(document.pointerLockElement !== null);
+    document.addEventListener('pointerlockchange', on);
+    return () => document.removeEventListener('pointerlockchange', on);
+  }, []);
+  return steering ? (
+    <div className="ff-hint glass mono">
+      Mouse steers · WASD move · Space/C up/down · Q/E roll · Shift boost · wheel throttle · Esc frees the
+      mouse
+    </div>
+  ) : (
+    <div className="ff-hint ff-hint-click glass">Click the view to steer with the mouse</div>
   );
 }
 
