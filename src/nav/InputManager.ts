@@ -2,6 +2,7 @@
  * Unified pointer / touch / wheel / keyboard input. Converts raw DOM events
  * into high-level gestures for whichever controller is active.
  */
+import { LockedMouse } from './lockedMouse';
 import { PinchTracker, type PinchUpdate } from './pinchGesture';
 
 export type DragButton = 'primary' | 'secondary';
@@ -53,6 +54,7 @@ export class InputManager {
   onAnyInput: (() => void) | null = null;
   readonly keys = new Set<string>();
   private readonly pointers = new Map<number, PointerInfo>();
+  private readonly lockedMouse = new LockedMouse();
   private dragButton: DragButton | null = null;
   /** Active two-finger gesture (coalesced to one update per animation frame). */
   private pinch: PinchTracker | null = null;
@@ -94,6 +96,11 @@ export class InputManager {
     on(window, 'keydown', this.keyDown);
     on(window, 'keyup', this.keyUp);
     on(window, 'blur', () => this.keys.clear());
+    const onLock = () => {
+      if (document.pointerLockElement === el) this.lockedMouse.start(performance.now());
+    };
+    document.addEventListener('pointerlockchange', onLock);
+    this.listeners.push(() => document.removeEventListener('pointerlockchange', onLock));
   }
 
   dispose(): void {
@@ -174,7 +181,8 @@ export class InputManager {
 
   private pointerMove = (e: PointerEvent): void => {
     if (document.pointerLockElement === this.el) {
-      this.onMouseMove?.(e.movementX, e.movementY);
+      if (this.lockedMouse.accept(e.movementX, e.movementY, e.timeStamp))
+        this.onMouseMove?.(e.movementX, e.movementY);
       return;
     }
     const p = this.pointers.get(e.pointerId);

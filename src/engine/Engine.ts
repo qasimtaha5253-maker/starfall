@@ -358,7 +358,8 @@ export class Engine {
         matchMedia('(pointer: fine)').matches &&
         document.pointerLockElement !== canvas
       ) {
-        void canvas.requestPointerLock?.();
+        // Browsers refuse for a moment after Esc; the hint keeps asking for a click.
+        void Promise.resolve(canvas.requestPointerLock?.()).catch(() => undefined);
       }
     });
     // 3D tiles take part in picking (zoom-to-cursor onto buildings and terrain).
