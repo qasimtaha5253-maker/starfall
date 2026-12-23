@@ -465,6 +465,12 @@ button {
   white-space: nowrap;
 }
 
+.ff-hint-click {
+  padding: 9px 16px;
+  font-size: 13px;
+  color: var(--hud-cyan);
+}
+
 @media (max-width: 720px) {
   .ff-hint {
     display: none;

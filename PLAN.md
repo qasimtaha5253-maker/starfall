@@ -818,3 +818,14 @@ J2000)`; labels, search targets, fly-to, info-panel distances and the
     unknown, only the sideways speed counts.
   - Picker in Layers → Sky, remembered on the device. The legend shows only while
     stars are drawn. Planets, clusters and galaxies keep their colours.
+- **Free-flight steering (fix after testing Phase 9).**
+  - The mouse turns the ship about its own axes, however it is tilted. Before,
+    the view turned about the nearest body's vertical up to four radii out, so a
+    tilted or downward view hardly followed the mouse, or went the wrong way.
+  - Below 0.05 body radii (fading out by 0.3) the horizon levels itself while
+    turning, never by more than twice the turn, and the view stops short of
+    straight up and down.
+  - Near light speed turns are scaled by the Doppler factor ahead: aberration
+    squeezes the sky there, so an unscaled turn moved the picture only 18 %.
+  - On a computer the hint says "Click the view to steer with the mouse" until
+    the mouse is captured; only then does moving it steer.

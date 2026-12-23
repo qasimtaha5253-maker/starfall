@@ -1,4 +1,6 @@
 import { Quaternion, Vector3 } from 'three';
+import { smoothstep } from '../engine/lod';
+import { VIEW_BOOST, dopplerSeen } from '../engine/relativity';
 import type { DragButton, GestureHandler } from './InputManager';
 import type { PinchUpdate } from './pinchGesture';
 import type { NavWorld } from './NavWorld';
@@ -7,12 +9,19 @@ import { MAX_DISTANCE, minAltitudeFor, type OrbitController } from './OrbitContr
 const LOOK_SENSITIVITY = 0.0022; // rad per pixel (pointer lock)
 const TOUCH_LOOK = 0.0045;
 const RESPONSE = 6; // 1/s velocity smoothing
+/** The horizon is kept level below this altitude, and left alone above the second (body radii). */
+const LEVEL_BELOW = 0.05;
+const LEVEL_FADE = 0.3;
+const MAX_ELEVATION = Math.PI / 2 - 0.02;
 /** A frame may close at most this share of the gap to the nearest surface. */
 const MAX_APPROACH_PER_FRAME = 0.35;
 const _up = new Vector3();
-const _right = new Vector3();
 const _fwd = new Vector3();
+const _v = new Vector3();
 const _q = new Quaternion();
+const _ahead = new Vector3(0, 0, -1);
+
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 
 /**
  * Six-degree-of-freedom "spaceship" controller. Speed scales with the
@@ -60,37 +69,51 @@ export class FreeFlight implements GestureHandler {
     this.stick.x = this.stick.y = this.lift = 0;
   }
 
-  /**
-   * Mouse movement while pointer-locked, or a touch drag. Near a body the view
-   * turns about the local vertical and pitches about a level axis, so looking
-   * around never rolls the horizon; in deep space it turns freely.
-   */
+  /** Mouse movement while pointer-locked, or a touch drag (pixels). */
   look(dx: number, dy: number, sensitivity = LOOK_SENSITIVITY): void {
     if (!this.enabled) return;
+    this.turn(-dx * sensitivity, -dy * sensitivity);
+  }
+
+  /**
+   * Turns the ship about its own axes, so the view always goes the way the
+   * mouse does, however it is tilted. Low over a body the horizon is then
+   * levelled again, by no more than the turn itself can hide; from space there
+   * is no "level" and the view turns freely.
+   *
+   * @param yaw to the left, `pitch` up: radians as they look on screen
+   */
+  private turn(yaw: number, pitch: number): void {
     const world = this.world;
     const cam = world.camera;
+    // Near light speed the sky ahead is squeezed together by this factor, and
+    // so is any turn: without it the view would hardly follow the mouse.
+    const squeeze = Math.min(8, Math.max(0.12, dopplerSeen(_ahead, VIEW_BOOST.value)));
+    yaw *= squeeze;
+    pitch *= squeeze;
+
     const nearest = world.nearestBody();
-    if (nearest.altitude < nearest.body.radius * 4) {
-      const up = world.upAt(nearest.body, cam.position, _up);
-      _q.setFromAxisAngle(up, -dx * sensitivity);
-      cam.quaternion.premultiply(_q);
-      const fwd = cam.forward(_fwd);
-      const right = _right.crossVectors(fwd, up);
-      if (right.lengthSq() > 1e-8) {
-        right.normalize();
-        // Pitch, stopping just short of straight up / down.
-        const elev = Math.asin(Math.max(-1, Math.min(1, fwd.dot(up))));
-        const limit = Math.PI / 2 - 0.02;
-        const next = Math.max(-limit, Math.min(limit, elev - dy * sensitivity));
-        _q.setFromAxisAngle(right, next - elev);
-        cam.quaternion.premultiply(_q);
-      }
-      cam.quaternion.normalize();
-      return;
+    const level = 1 - smoothstep(LEVEL_BELOW, LEVEL_FADE, nearest.altitude / nearest.body.radius);
+    const up = world.upAt(nearest.body, cam.position, _up);
+    if (level > 0.5) {
+      // Stop just short of straight up / down instead of tipping over backwards.
+      const elev = Math.asin(clamp(cam.forward(_fwd).dot(up), -1, 1));
+      const upright = _v.set(0, 1, 0).applyQuaternion(cam.quaternion).dot(up) >= 0;
+      if (upright)
+        pitch = clamp(pitch, Math.min(0, -MAX_ELEVATION - elev), Math.max(0, MAX_ELEVATION - elev));
     }
-    const yaw = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -dx * sensitivity);
-    const pitch = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -dy * sensitivity);
-    cam.quaternion.multiply(yaw).multiply(pitch).normalize();
+    cam.quaternion.multiply(_q.setFromAxisAngle(_v.set(0, 1, 0), yaw));
+    cam.quaternion.multiply(_q.setFromAxisAngle(_v.set(1, 0, 0), pitch));
+
+    if (level > 0) {
+      // Local up in view axes: level when it has no sideways part.
+      const u = _v.copy(up).applyQuaternion(_q.copy(cam.quaternion).invert());
+      const flat = Math.hypot(u.x, u.y); // 0 looking straight up / down, where nothing is level
+      const roll = Math.atan2(-u.x, u.y);
+      const max = 2 * level * smoothstep(0.1, 0.4, flat) * (Math.abs(yaw) + Math.abs(pitch));
+      cam.quaternion.multiply(_q.setFromAxisAngle(_v.set(0, 0, 1), clamp(roll, -max, max)));
+    }
+    cam.quaternion.normalize();
   }
 
   // Gesture handler (touch / mouse without pointer lock)
@@ -135,10 +158,8 @@ export class FreeFlight implements GestureHandler {
       (((keys.has('ArrowLeft') ? 1 : 0) - (keys.has('ArrowRight') ? 1 : 0)) * 1.3 - this.yawRate) * k;
     this.pitchRate +=
       (((keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0)) * 1.0 - this.pitchRate) * k;
-    if (Math.abs(this.yawRate) > 1e-4)
-      cam.quaternion.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), this.yawRate * dt));
-    if (Math.abs(this.pitchRate) > 1e-4)
-      cam.quaternion.multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), this.pitchRate * dt));
+    if (Math.abs(this.yawRate) > 1e-4 || Math.abs(this.pitchRate) > 1e-4)
+      this.turn(this.yawRate * dt, this.pitchRate * dt);
     cam.quaternion.normalize();
 
     // Move (camera-local → anchor axes). Never close more than a share of the
