@@ -465,6 +465,27 @@ button {
   white-space: nowrap;
 }
 
+.ff-reticle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border: 1px solid var(--hud-cyan);
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--hud-cyan) 0 1.2px, transparent 2px);
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+/* The controls list is as wide as the space beside the throttle: sit above it. */
+@media (max-width: 1180px) {
+  .ff-hint {
+    bottom: calc(env(safe-area-inset-bottom) + 122px);
+  }
+}
+
 .ff-hint-click {
   padding: 9px 16px;
   font-size: 13px;

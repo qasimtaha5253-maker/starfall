@@ -829,3 +829,7 @@ J2000)`; labels, search targets, fly-to, info-panel distances and the
     squeezes the sky there, so an unscaled turn moved the picture only 18 %.
   - On a computer the hint says "Click the view to steer with the mouse" until
     the mouse is captured; only then does moving it steer.
+  - Some browsers report the cursor's old position as one huge movement when the
+    mouse is captured, which swung the view toward it. `src/nav/lockedMouse.ts`
+    drops a large first movement, and later ones no hand could make. A small ring
+    marks the centre of the view, where the ship is heading.

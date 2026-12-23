@@ -59,10 +59,13 @@ function FlightHint() {
     return () => document.removeEventListener('pointerlockchange', on);
   }, []);
   return steering ? (
-    <div className="ff-hint glass mono">
-      Mouse steers · WASD move · Space/C up/down · Q/E roll · Shift boost · wheel throttle · Esc frees the
-      mouse
-    </div>
+    <>
+      <div className="ff-reticle" aria-hidden="true" />
+      <div className="ff-hint glass mono">
+        Mouse steers · WASD move · Space/C up/down · Q/E roll · Shift boost · wheel throttle · Esc frees the
+        mouse
+      </div>
+    </>
   ) : (
     <div className="ff-hint ff-hint-click glass">Click the view to steer with the mouse</div>
   );
