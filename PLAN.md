@@ -833,3 +833,13 @@ J2000)`; labels, search targets, fly-to, info-panel distances and the
     mouse is captured, which swung the view toward it. `src/nav/lockedMouse.ts`
     drops a large first movement, and later ones no hand could make. A small ring
     marks the centre of the view, where the ship is heading.
+- **Mac trackpads in orbit mode (reported after Phase 9).**
+  - A pinch zooms, a two-finger swipe moves the view, click-and-drag works as
+    before. A mouse wheel still zooms: `src/nav/wheelDevice.ts` tells the two
+    apart from the events. A Magic Mouse looks like a trackpad, so it pans;
+    Cmd + scroll zooms on every device.
+  - Safari sends pinches as gesture events, which were blocked (to stop the page
+    zooming) and never used.
+  - Keys pressed while Cmd is held are not remembered: Macs never report them
+    going up, so Cmd and + left the view zooming in for ever.
+  - In free flight and Street View a swipe still sets the throttle / zooms.

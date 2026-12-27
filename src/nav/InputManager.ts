@@ -4,12 +4,15 @@
  */
 import { LockedMouse } from './lockedMouse';
 import { PinchTracker, type PinchUpdate } from './pinchGesture';
+import { WheelDevice } from './wheelDevice';
 
 export type DragButton = 'primary' | 'secondary';
 
 export interface GestureHandler {
   /** Wheel zoom: `amount` > 0 zooms in (natural-log units). */
   onZoom?(amount: number, x: number, y: number): void;
+  /** Two-finger trackpad swipe: the content moves by (dx, dy) px. Without it, swipes zoom. */
+  onPan?(dx: number, dy: number, x: number, y: number): void;
   onDragStart?(button: DragButton, x: number, y: number): void;
   onDrag?(button: DragButton, x: number, y: number, dx: number, dy: number): void;
   onDragEnd?(button: DragButton): void;
@@ -44,6 +47,9 @@ export const DRAG_DELAY_PX = 10;
 /** A second finger this soon (ms) after the first undoes the first finger's drag. */
 export const DRAG_UNDO_MS = 350;
 
+/** A trackpad pinch zooms by this many times the finger spread. */
+const TRACKPAD_PINCH_GAIN = 2;
+
 /** What the last touch gesture was recognised as (shown in `?diag`). */
 export type GestureName =
   'none' | 'undecided' | 'pan' | 'zoom' | 'rotate' | 'tilt' | 'double-tap' | 'long-press';
@@ -55,6 +61,9 @@ export class InputManager {
   readonly keys = new Set<string>();
   private readonly pointers = new Map<number, PointerInfo>();
   private readonly lockedMouse = new LockedMouse();
+  private readonly wheelDevice = new WheelDevice();
+  /** Scale of the running Safari trackpad pinch so far. */
+  private pinchScale = 1;
   private dragButton: DragButton | null = null;
   /** Active two-finger gesture (coalesced to one update per animation frame). */
   private pinch: PinchTracker | null = null;
@@ -92,6 +101,12 @@ export class InputManager {
     on(el, 'pointerup', this.pointerUp);
     on(el, 'pointercancel', this.pointerUp);
     on(el, 'wheel', this.wheel, { passive: false });
+    // Safari reports a trackpad pinch as gesture events. (So does iOS for
+    // fingers on the screen, which the pointer events already cover.)
+    for (const type of ['gesturestart', 'gesturechange']) {
+      el.addEventListener(type, this.trackpadPinch);
+      this.listeners.push(() => el.removeEventListener(type, this.trackpadPinch));
+    }
     on(el, 'contextmenu', (e) => e.preventDefault());
     on(window, 'keydown', this.keyDown);
     on(window, 'keyup', this.keyUp);
@@ -263,20 +278,41 @@ export class InputManager {
     e.preventDefault();
     if (!this.enabled) return;
     this.any();
+    // A trackpad pinch arrives as a wheel event with a Control key nobody holds.
+    const control = this.keys.has('ControlLeft') || this.keys.has('ControlRight');
+    const pinch = e.ctrlKey && !control;
+    if (!e.ctrlKey && !e.metaKey && this.wheelDevice.see(e) && this.handler?.onPan) {
+      this.handler.onPan(-e.deltaX, -e.deltaY, e.clientX, e.clientY);
+      return;
+    }
     // Normalise: pixel deltas (trackpads ≈ 1–10, mouse notches ≈ 100)
     const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
     let delta = -e.deltaY * unit;
-    // Pinch-zoom on trackpads arrives as ctrl+wheel with small deltas
-    if (e.ctrlKey) delta *= 4;
+    // Pinches come as small deltas: 100 × the logarithm of the finger spread.
+    if (pinch) delta *= 4 * TRACKPAD_PINCH_GAIN;
     const amount = Math.max(-1.5, Math.min(1.5, delta * 0.0025));
     this.handler?.onZoom?.(amount, e.clientX, e.clientY);
+  };
+
+  private trackpadPinch = (e: Event): void => {
+    e.preventDefault();
+    const g = e as Event & { scale: number; clientX: number; clientY: number };
+    if (!this.enabled || navigator.maxTouchPoints > 0 || !(g.scale > 0)) return;
+    this.any();
+    if (e.type === 'gesturestart') this.pinchScale = g.scale;
+    const amount = Math.log(g.scale / this.pinchScale) * TRACKPAD_PINCH_GAIN;
+    this.pinchScale = g.scale;
+    if (amount) this.handler?.onZoom?.(amount, g.clientX, g.clientY);
   };
 
   private keyDown = (e: KeyboardEvent): void => {
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable))
       return;
-    this.keys.add(e.code);
+    // While Cmd is held, Macs never report other keys going up: a key kept from
+    // a shortcut (Cmd and +) would act for ever.
+    if (e.metaKey) this.keys.clear();
+    else this.keys.add(e.code);
     this.onKeyDown?.(e);
     if (e.code.startsWith('Key') || e.code.startsWith('Arrow') || e.code === 'Space') this.any();
   };
