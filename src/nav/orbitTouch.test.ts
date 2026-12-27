@@ -290,6 +290,40 @@ describe('two fingers: twist = heading only, vertical drag = tilt only', () => {
   });
 });
 
+describe('trackpad swipe', () => {
+  it('moves the ground with the fingers, without zooming, turning or drifting on', () => {
+    for (const [alt, pitch] of [
+      [2_000, -60],
+      [200_000, -60],
+      [15_000_000, -89.9],
+    ]) {
+      const t = setup(alt, 0, pitch);
+      t.frame();
+      const s0 = { ...t.orbit.globeState!, target: t.orbit.globeState!.target.clone() };
+      const lon = () => Math.atan2(t.orbit.globeState!.target.y, t.orbit.globeState!.target.x);
+      const lon0 = lon();
+      for (let i = 0; i < 10; i++) {
+        t.orbit.onPan(4, 0, 900, 400);
+        t.orbit.onPan(4, 0, 900, 400);
+        t.frame();
+      }
+      const lon1 = lon();
+      expect(lon1).toBeLessThan(lon0); // ground moves right: the view goes west
+      // As far as the same click-and-drag.
+      const d = setup(alt, 0, pitch);
+      d.frame();
+      d.orbit.onDragStart('primary', 900, 400);
+      for (let i = 1; i <= 10; i++) d.orbit.onDrag('primary', 900 + 8 * i, 400, 8, 0);
+      const g = d.orbit.globeState!.target;
+      expect((lon1 - lon0) / (Math.atan2(g.y, g.x) - lon0)).toBeCloseTo(1, 1);
+      expect(t.orbit.globeState!.distance / s0.distance).toBeCloseTo(1, 3);
+      expect(t.orbit.globeState!.heading).toBeCloseTo(s0.heading, 3);
+      t.frame(20);
+      expect(lon()).toBeCloseTo(lon1, 12);
+    }
+  });
+});
+
 describe('free flight near Earth', () => {
   it('diving at full throttle slows down and stops above the ground, never through it', () => {
     const t = setup(2_000_000, 0, -90);

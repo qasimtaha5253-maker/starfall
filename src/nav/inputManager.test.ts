@@ -201,3 +201,78 @@ describe('mouse input', () => {
     expect(held).toBe(1);
   });
 });
+
+describe('trackpad and mouse wheel', () => {
+  function wheelRecorder() {
+    const zoom: number[] = [];
+    const pan: [number, number][] = [];
+    input.handler = { onZoom: (a) => zoom.push(a), onPan: (dx, dy) => pan.push([dx, dy]) };
+    return { zoom, pan };
+  }
+  function wheel(deltaX: number, deltaY: number, wheelDeltaY: number, more: WheelEventInit = {}) {
+    const e = new WheelEvent('wheel', { deltaX, deltaY, bubbles: true, cancelable: true, ...more });
+    Object.assign(e, { wheelDeltaY });
+    el.dispatchEvent(e);
+  }
+  function gesture(type: string, scale: number) {
+    el.dispatchEvent(
+      Object.assign(new Event(type, { bubbles: true, cancelable: true }), { scale, clientX: 5, clientY: 5 }),
+    );
+  }
+  const key = (type: string, code: string, metaKey = false) =>
+    window.dispatchEvent(new KeyboardEvent(type, { code, metaKey }));
+
+  it('a two-finger swipe moves the view with the fingers', () => {
+    const r = wheelRecorder();
+    wheel(-6, 0, 0);
+    wheel(0, 8, -24);
+    expect(r.pan).toEqual([
+      [6, -0],
+      [-0, -8],
+    ]);
+    expect(r.zoom).toEqual([]);
+  });
+
+  it('a mouse wheel zooms, also right after a swipe', () => {
+    const r = wheelRecorder();
+    wheel(-6, 0, 0);
+    wheel(0, -100, 120); // Windows
+    wheel(0, -4.000244140625, 12); // Mac
+    wheel(0, -3, 120, { deltaMode: 1 }); // Firefox
+    wheel(-100, 0, 0, { shiftKey: true });
+    expect(r.pan).toHaveLength(1);
+    expect(r.zoom.slice(0, 3).every((a) => a > 0)).toBe(true);
+  });
+
+  it('a pinch zooms by the same amount in Chrome and in Safari', () => {
+    const r = wheelRecorder();
+    for (let i = 0; i < 10; i++) wheel(0, -Math.log(2) * 10, 0, { ctrlKey: true });
+    const chrome = r.zoom.splice(0).reduce((a, b) => a + b, 0);
+    gesture('gesturestart', 1);
+    for (let i = 1; i <= 10; i++) gesture('gesturechange', 1 + i / 10);
+    gesture('gestureend', 2);
+    const safari = r.zoom.splice(0).reduce((a, b) => a + b, 0);
+    expect(chrome).toBeCloseTo(2 * Math.log(2), 6);
+    expect(safari).toBeCloseTo(chrome, 6);
+    // A second pinch starts from scratch.
+    gesture('gesturestart', 1);
+    expect(r.zoom).toEqual([]);
+  });
+
+  it('swipes still zoom where the handler cannot pan', () => {
+    const r = wheelRecorder();
+    input.handler = { onZoom: (a) => r.zoom.push(a) };
+    wheel(-1, -8, 24);
+    expect(r.zoom[0]).toBeGreaterThan(0);
+  });
+
+  it('a Cmd shortcut leaves no key held down', () => {
+    key('keydown', 'KeyW');
+    key('keydown', 'MetaLeft', true);
+    key('keydown', 'Equal', true); // its keyup never comes on a Mac
+    key('keyup', 'MetaLeft');
+    expect([...input.keys]).toEqual([]);
+    key('keydown', 'Equal');
+    expect(input.keys.has('Equal')).toBe(true);
+  });
+});

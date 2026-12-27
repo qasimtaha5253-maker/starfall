@@ -118,6 +118,8 @@ const _north = new Vector3();
  * - twist / right-drag horizontal: heading only. Two-finger vertical drag /
  *   right-drag vertical: tilt only (clamped).
  *
+ * On a trackpad a pinch zooms and a two-finger swipe drags ({@link onPan}).
+ *
  * With the whole globe in view it belongs in the middle of the screen: zooming
  * or dragging glides an off-centre or tilted globe there ({@link stepRecentre}).
  *
@@ -129,6 +131,8 @@ const _north = new Vector3();
 export class OrbitController implements GestureHandler {
   enabled = true;
   private pendingZoom = 0;
+  /** Trackpad swipe still to apply (px), and the pointer's place. */
+  private pendingPan = { dx: 0, dy: 0, x: 0, y: 0 };
   private zoomAt = { x: 0, y: 0 };
   private dragMode: DragMode = null;
   private inertia = { mode: null as DragMode, a: 0, b: 0 };
@@ -177,6 +181,7 @@ export class OrbitController implements GestureHandler {
   /** Stops all queued motion (used when another controller takes over). */
   stop(): void {
     this.pendingZoom = 0;
+    this.pendingPan.dx = this.pendingPan.dy = 0;
     this.pendingTilt = 0;
     this.globePivot = undefined;
     this.freePivot = null;
@@ -210,6 +215,28 @@ export class OrbitController implements GestureHandler {
     this.pendingZoom = Math.max(-4, Math.min(4, this.pendingZoom + amount));
     this.zoomAt = { x, y };
     this.recentreFor(amount < 0 ? 'out' : { x, y });
+  }
+
+  /** Two-finger trackpad swipe; applied once per frame. */
+  onPan(dx: number, dy: number, x: number, y: number): void {
+    if (!this.enabled || this.dragMode) return;
+    const p = this.pendingPan;
+    p.dx += dx;
+    p.dy += dy;
+    p.x = x;
+    p.y = y;
+  }
+
+  /** A swipe is a short drag from the pointer, without a throw (the system's own momentum follows). */
+  private applyPan(): void {
+    const { dx, dy, x, y } = this.pendingPan;
+    if (!dx && !dy) return;
+    this.pendingPan.dx = this.pendingPan.dy = 0;
+    if (this.dragMode) return;
+    this.onDragStart('primary', x, y);
+    this.onDrag('primary', x + dx, y + dy, dx, dy);
+    this.dragSamples = [];
+    this.onDragEnd();
   }
 
   onDragStart(button: DragButton, x: number, y: number): void {
@@ -377,6 +404,8 @@ export class OrbitController implements GestureHandler {
       this.onZoom(2.5 * dt, this.world.width / 2, this.world.height / 2);
     if (keys.has('Minus') || keys.has('NumpadSubtract'))
       this.onZoom(-2.5 * dt, this.world.width / 2, this.world.height / 2);
+
+    this.applyPan();
 
     // Queued zoom: eased, clamped per frame so it can never overshoot.
     if (Math.abs(this.pendingZoom) > 1e-5) {
