@@ -147,7 +147,7 @@ src/
       tours and cinematic mode were dropped) — starfield + STARFALL logo that
       falls into Earth orbit and doubles as the loading screen; "Tour" removed
       from the mode switcher; the ALT/SPD/REF/FRM/fps readout only with `?diag`.
-- [ ] **9. Gaia Sky-inspired features** (Gaia Sky is MPL 2.0: ideas reimplemented
+- [x] **9. Gaia Sky-inspired features** (Gaia Sky is MPL 2.0: ideas reimplemented
       in our own code; any ported file keeps MPL 2.0 + credit in CREDITS.md;
       every new dataset's licence checked and credited):
   - [x] 1. Stars that move: proper motions + radial velocities (HYG, Gaia DR3
@@ -843,3 +843,17 @@ J2000)`; labels, search targets, fly-to, info-panel distances and the
   - Keys pressed while Cmd is held are not remembered: Macs never report them
     going up, so Cmd and + left the view zooming in for ever.
   - In free flight and Street View a swipe still sets the throttle / zooms.
+- **Installable app (Phase 10).**
+  - `vite-plugin-pwa` (generateSW); settings in `src/pwa/config.ts`. The page is
+    asked from the network first, so a reload always shows the newest version;
+    the saved copy opens without a network. Scripts and icons are saved on the
+    first visit, textures and catalogues as they are used (the first visit's are
+    added by `src/pwa/register.ts`, as it loads before the service worker runs).
+  - Nothing from Google's map services is stored, per their terms: no rule
+    matches another origin except the web fonts (unit-tested), and `/api` is
+    left out.
+  - Offline: the globe, planets, stars, galaxies and local search work. Street-
+    level detail, place search and Street View need a network.
+  - Icons are drawn in `public/icons/icon.svg`; `node scripts/make-icons.mjs`
+    renders the PNG sizes.
+  - Two Python wheel files committed by mistake in Phase 1 (10 MB) are removed.
