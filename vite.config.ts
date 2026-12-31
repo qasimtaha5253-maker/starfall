@@ -1,5 +1,7 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
+import { pwaOptions } from './src/pwa/config';
 
 /**
  * Serves the Vercel functions in api/ from the dev server, so search behaves
@@ -36,7 +38,7 @@ export default defineConfig(({ mode }) => {
   // Make server-side keys (e.g. GOOGLE_PLACES_API_KEY) visible to the dev API functions.
   for (const [k, v] of Object.entries(loadEnv(mode, process.cwd(), ''))) process.env[k] ??= v;
   return {
-    plugins: [react(), apiDevServer()],
+    plugins: [react(), apiDevServer(), VitePWA(pwaOptions)],
     build: {
       target: 'es2022',
       sourcemap: true,

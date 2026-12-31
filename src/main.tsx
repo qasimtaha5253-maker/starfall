@@ -7,6 +7,7 @@ import { initDeepLinks } from './state/deeplinkSync';
 import { ErrorBoundary } from './ui/ErrorBoundary';
 import { installViewportGuard } from './ui/viewportGuard';
 import { runIntro } from './ui/intro';
+import { registerServiceWorker } from './pwa/register';
 import './ui/styles.css';
 
 const canvas = document.getElementById('starfall-canvas') as HTMLCanvasElement;
@@ -15,6 +16,7 @@ setEngine(engine);
 engine.start();
 runIntro(engine);
 initDeepLinks(engine);
+registerServiceWorker(engine.assetsReady);
 if (import.meta.env.DEV) (window as unknown as { __starfall: Engine }).__starfall = engine;
 
 const uiRoot = document.getElementById('ui-root')!;
