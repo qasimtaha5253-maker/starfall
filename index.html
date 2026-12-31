@@ -33,6 +33,17 @@
       } catch (e) {
         /* storage blocked: play it */
       }
+      // Reduced motion: the setting in the app, else the system's (see src/state/settings.ts).
+      (function () {
+        var saved = null;
+        try {
+          saved = localStorage.getItem('starfall.reduceMotion');
+        } catch (e) {
+          /* storage blocked */
+        }
+        if (saved ? saved === '1' : matchMedia('(prefers-reduced-motion: reduce)').matches)
+          document.documentElement.classList.add('reduce-motion');
+      })();
     </script>
     <style>
       #intro {
@@ -119,15 +130,13 @@
           background-position: 180px 0;
         }
       }
-      @media (prefers-reduced-motion: reduce) {
-        #intro .intro-logo,
-        #intro .intro-sub {
-          animation: none;
-        }
-        #intro .intro-bar {
-          animation: none;
-          background-position: 50% 0;
-        }
+      .reduce-motion #intro .intro-logo,
+      .reduce-motion #intro .intro-sub {
+        animation: none;
+      }
+      .reduce-motion #intro .intro-bar {
+        animation: none;
+        background-position: 50% 0;
       }
     </style>
   </head>

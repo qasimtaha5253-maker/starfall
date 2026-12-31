@@ -148,6 +148,11 @@ export interface StarfallState {
   /** Side drawers / dialogs. */
   bookmarksOpen: boolean;
   setBookmarksOpen: (open: boolean) => void;
+  /** Settings drawer, and the controls / shortcuts help. */
+  settingsOpen: boolean;
+  setSettingsOpen: (open: boolean) => void;
+  helpOpen: boolean;
+  setHelpOpen: (open: boolean) => void;
   creditsOpen: boolean;
   setCreditsOpen: (open: boolean) => void;
   /** Earth overlay toggles (layer menu), persisted locally. */
@@ -218,7 +223,20 @@ export const useStore = create<StarfallState>()((set) => ({
   setThrottle: (throttle) => set({ throttle }),
   bookmarksOpen: false,
   setBookmarksOpen: (bookmarksOpen) =>
-    set(bookmarksOpen ? { bookmarksOpen, layersOpen: false, timeOpen: false } : { bookmarksOpen }),
+    set(
+      bookmarksOpen
+        ? { bookmarksOpen, layersOpen: false, timeOpen: false, settingsOpen: false }
+        : { bookmarksOpen },
+    ),
+  settingsOpen: false,
+  setSettingsOpen: (settingsOpen) =>
+    set(
+      settingsOpen
+        ? { settingsOpen, layersOpen: false, bookmarksOpen: false, timeOpen: false }
+        : { settingsOpen },
+    ),
+  helpOpen: false,
+  setHelpOpen: (helpOpen) => set({ helpOpen }),
   creditsOpen: false,
   setCreditsOpen: (creditsOpen) => set({ creditsOpen }),
   overlays: loadOverlays(),
@@ -245,7 +263,11 @@ export const useStore = create<StarfallState>()((set) => ({
   setOsmVisible: (osmVisible) => set((s) => (s.osmVisible === osmVisible ? s : { osmVisible })),
   layersOpen: false,
   setLayersOpen: (layersOpen) =>
-    set(layersOpen ? { layersOpen, bookmarksOpen: false, timeOpen: false } : { layersOpen }),
+    set(
+      layersOpen
+        ? { layersOpen, bookmarksOpen: false, timeOpen: false, settingsOpen: false }
+        : { layersOpen },
+    ),
   time: {
     simTime: Date.now(),
     rate: 1,
@@ -273,7 +295,7 @@ export const useStore = create<StarfallState>()((set) => ({
   setEclipseListFrom: (eclipseListFrom) => set({ eclipseListFrom }),
   timeOpen: false,
   setTimeOpen: (timeOpen) =>
-    set(timeOpen ? { timeOpen, layersOpen: false, bookmarksOpen: false } : { timeOpen }),
+    set(timeOpen ? { timeOpen, layersOpen: false, bookmarksOpen: false, settingsOpen: false } : { timeOpen }),
   streetView: {
     status: 'off',
     heading: 0,

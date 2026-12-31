@@ -7,6 +7,7 @@ import { SearchBar } from './SearchBar';
 import { InfoPanel } from './InfoPanel';
 import { BookmarksDrawer } from './BookmarksDrawer';
 import { CreditsPanel } from './CreditsPanel';
+import { HelpOverlay } from './HelpOverlay';
 import { Toolbar } from './Toolbar';
 import { StarColorLegend } from './StarColors';
 import { StreetViewButton, StreetViewHud } from './StreetView';
@@ -62,6 +63,9 @@ export function App() {
       </Safe>
       <Safe name="credits">
         <CreditsPanel />
+      </Safe>
+      <Safe name="help">
+        <HelpOverlay />
       </Safe>
       <Safe name="streetview">
         <StreetViewButton />

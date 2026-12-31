@@ -3,7 +3,9 @@ import { useStore } from '../state/store';
 import { UniverseCamera } from './camera';
 import type { FrameContext } from './FrameContext';
 import { LayeredRenderer } from './LayeredRenderer';
-import { QUALITY_PRESETS, type QualitySettings, type QualityTier } from './quality';
+import { AutoQuality } from './autoQuality';
+import { deviceTier, settingsFor, type QualitySettings, type QualityTier } from './quality';
+import { savedAutoTier, useSettings } from '../state/settings';
 import { eclipseTitle, solarEclipseViewpoint, type Eclipse } from './eclipses';
 import { VIEW_BOOST, aberrate, viewBeta } from './relativity';
 import { createBodyShadows, findShadows, sunlightAt } from './shadows';
@@ -113,32 +115,24 @@ export const IS_MOBILE =
   typeof matchMedia !== 'undefined' &&
   (matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 600);
 
-/**
- * Phones: no MSAA and at most 1.5× resolution (GPU memory, not just speed),
- * but never less than 1.5× on high-density screens whatever the tier — a
- * 1× render stretched over a 3× screen looks blocky — and a smooth globe.
- * The resolution governor then trades sharpness for a steady 30 fps.
- */
-function mobileAdjusted(q: QualitySettings): QualitySettings {
-  if (!IS_MOBILE) return q;
-  const dpr = window.devicePixelRatio || 1;
-  return {
-    ...q,
-    msaa: 0,
-    maxPixelRatio: Math.min(dpr, 1.5),
-    sphereSegments: Math.max(q.sphereSegments, 128),
-  };
+/** The tier to start with: the user's choice, what automatic quality settled on, or a guess. */
+function initialTier(): QualityTier {
+  const { quality } = useSettings.getState();
+  if (quality !== 'auto') return quality;
+  const guess = deviceTier({ mobile: IS_MOBILE, cores: navigator.hardwareConcurrency || 4 });
+  return savedAutoTier() ?? guess;
 }
 
-/** Quality tier from `?quality=low|medium|high`, else a simple device heuristic. */
-function initialTier(): QualityTier {
-  const q = new URLSearchParams(location.search).get('quality');
-  if (q === 'low' || q === 'medium' || q === 'high') return q;
-  const mobile = matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 600;
-  const cores = navigator.hardwareConcurrency || 4;
-  if (mobile) return cores >= 8 ? 'medium' : 'low';
-  return cores >= 8 ? 'high' : 'medium';
+function tierSettings(tier: QualityTier): QualitySettings {
+  return settingsFor(tier, {
+    mobile: IS_MOBILE,
+    dpr: window.devicePixelRatio || 1,
+    chosen: useSettings.getState().quality !== 'auto',
+  });
 }
+
+/** How far automatic quality may go up: High is only ever chosen by hand on a phone. */
+const AUTO_CEILING: QualityTier = IS_MOBILE ? 'medium' : 'high';
 
 const FRAME_LABELS = {
   ecef: 'Earth-fixed (ECEF)',
@@ -169,7 +163,9 @@ export class Engine {
   mode: NavMode = 'orbit';
   /** Called when a flight is cancelled by user input. */
   onUserInterrupt: (() => void) | null = null;
-  quality: QualitySettings = mobileAdjusted(QUALITY_PRESETS[initialTier()]);
+  quality: QualitySettings = tierSettings(initialTier());
+  /** Steps the tier while the user leaves quality on Auto. */
+  private auto = new AutoQuality(this.quality.tier, AUTO_CEILING);
   /** Diagnostics (shown with ?diag): WebGL context losses and recoveries. */
   readonly diag = { contextLost: 0, contextRestored: 0, lastError: '' };
 
@@ -227,6 +223,8 @@ export class Engine {
   private running = false;
   private readonly governor = { ema: 1 / 60, scale: 1, cooldown: 3 };
   private lastTime = 0;
+  private veil = 0;
+  private qualityChosen = false;
   private telemetryTimer = 0;
   private fpsAccum = { frames: 0, time: 0 };
   private prevRel = new Vector3();
@@ -271,6 +269,7 @@ export class Engine {
       this.governor.scale = Math.max(0.5, this.governor.scale * 0.7);
       this.earthLayer.tiles.setMemoryBudget('tight');
       this.resize();
+      if (useSettings.getState().quality === 'auto') this.applyTier(this.auto.stepDown());
       useStore.getState().showToast('Graphics memory ran low — quality reduced');
     });
 
@@ -291,7 +290,7 @@ export class Engine {
       this.universe,
       this.quality.sphereSegments,
       this.quality.atmosphereSteps,
-      this.quality.tier === 'low' ? 4_000 : 12_000,
+      Math.min(12_000, this.quality.asteroids),
     );
     this.earthLayer = new EarthLayer(this.renderer, {
       googleKey: import.meta.env.VITE_GOOGLE_MAPS_API_KEY,
@@ -390,6 +389,13 @@ export class Engine {
       if (spot) void this.streetView.enter(spot);
     };
 
+    useSettings.getState().setTier(this.quality.tier);
+    useSettings.subscribe((s, prev) => {
+      if (s.quality !== prev.quality) this.qualityChosen = true;
+      if (s.reduceMotion !== prev.reduceMotion) this.applyMotion();
+    });
+    this.applyMotion();
+
     this.setInitialView();
     void this.loadCatalogs();
     this.resize();
@@ -433,8 +439,8 @@ export class Engine {
           throw new Error('bad asteroid file');
         const count = dv.getUint32(8, true);
         const epochJd = dv.getFloat64(16, true);
-        const max = { low: 12_000, medium: 25_000, high: 40_000 }[this.quality.tier];
-        this.solarLayer.belt.setRealOrbits(new Float32Array(buf, 24, count * 8), epochJd - 2451545.0, max);
+        this.solarLayer.belt.setRealOrbits(new Float32Array(buf, 24, count * 8), epochJd - 2451545.0);
+        this.solarLayer.belt.setLimit(this.quality.asteroids);
       })
       .catch(() => placeholder('Asteroid orbits (JPL SBDB)'));
     void fetch(`${base}data/earth-lines.bin`)
@@ -743,13 +749,28 @@ export class Engine {
     const g = this.governor;
     g.ema = g.ema * 0.95 + dt * 0.05;
     g.cooldown -= dt;
-    if (g.cooldown > 0 || document.hidden) return;
-    const fps = 1 / Math.max(g.ema, 1e-3);
     // Desktop aims for 60 fps; phones for a steady 30 without going below
     // one render pixel per CSS pixel (blurrier than that reads as broken).
     const [low, high] = IS_MOBILE ? [27, 45] : [52, 58.5];
     const maxPr = Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio);
     const minScale = IS_MOBILE ? Math.min(1, 1 / maxPr) : 0.5;
+    if (document.hidden) return;
+    const fps = 1 / Math.max(g.ema, 1e-3);
+    // Changing the tier can cost a frame: only while nothing is moving.
+    const still =
+      !this.flight.active && !this.intro && this.input.gesture === 'none' && !this.input.keys.size;
+    if (useSettings.getState().quality === 'auto' && still)
+      this.applyTier(
+        this.auto.update({
+          dt,
+          fps,
+          low,
+          high,
+          atMinScale: g.scale <= minScale * 1.001,
+          atFullScale: g.scale >= 1,
+        }),
+      );
+    if (g.cooldown > 0) return;
     let next = g.scale;
     if (fps < low) next = Math.max(minScale, g.scale * 0.85);
     else if (fps > high && g.scale < 1) next = Math.min(1, g.scale * 1.1);
@@ -761,6 +782,48 @@ export class Engine {
     g.cooldown = next < g.scale ? 1.5 : 4;
     g.scale = next;
     this.resize();
+  }
+
+  /** Fades the view to black (0 = clear), for flights with reduced motion. */
+  private setVeil(v: number): void {
+    if (v === this.veil) return;
+    this.veil = v;
+    this.canvas.style.opacity = v > 0 ? String(1 - v) : '';
+    this.labels.root.style.opacity = this.canvas.style.opacity;
+  }
+
+  /** Applies a tier while running. (The globe's mesh and loaded textures stay as they are.) */
+  private applyTier(tier: QualityTier | null): void {
+    if (!tier) return;
+    this.quality = tierSettings(tier);
+    this.postfx.applyQuality(this.quality);
+    this.solarLayer.earthGlobe.setAtmosphereSteps(this.quality.atmosphereSteps);
+    this.solarLayer.belt.setLimit(this.quality.asteroids);
+    setTextureBudget(IS_MOBILE || tier === 'low' ? 2048 : 4096);
+    this.governor.cooldown = 3;
+    this.resize();
+    useSettings.getState().setTier(tier);
+  }
+
+  /** The quality setting changed: use the chosen tier, or measure again from the device's own. */
+  private chooseQuality(): void {
+    this.qualityChosen = false;
+    const { quality } = useSettings.getState();
+    const tier =
+      quality === 'auto'
+        ? deviceTier({ mobile: IS_MOBILE, cores: navigator.hardwareConcurrency || 4 })
+        : quality;
+    this.auto = new AutoQuality(tier, AUTO_CEILING);
+    this.governor.scale = 1;
+    this.applyTier(tier);
+  }
+
+  /** Reduced motion: fades instead of flights, and hardly any glide after a drag. */
+  private applyMotion(): void {
+    const on = useSettings.getState().reduceMotion;
+    this.flight.reducedMotion = on;
+    this.orbit.reducedMotion = on;
+    document.documentElement.classList.toggle('reduce-motion', on);
   }
 
   private resize = (): void => {
@@ -864,6 +927,10 @@ export class Engine {
     const dt = Math.min(rawDt, 0.1);
     this.lastTime = now;
 
+    // Resizing the canvas clears it: only ever before this frame is drawn, never after.
+    if (this.qualityChosen) this.chooseQuality();
+    this.governResolution(dt);
+
     // 1. time & universe
     this.clock.tick(dt);
     if (this.playUntil !== null && !this.clock.paused && this.clock.ms >= this.playUntil) {
@@ -939,9 +1006,9 @@ export class Engine {
     this.postfx.render(dt);
 
     this.updateLabels(ctx.skyBrightness);
+    this.setVeil(this.flight.veil);
 
     // 5. telemetry
-    this.governResolution(dt);
     this.measureSpeed(dt);
     this.fpsAccum.frames++;
     this.fpsAccum.time += dt;

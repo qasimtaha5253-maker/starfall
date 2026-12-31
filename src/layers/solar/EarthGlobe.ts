@@ -53,6 +53,10 @@ function sharedUniforms() {
   };
 }
 
+function atmosphereDefines(steps: number) {
+  return { STEPS: steps, LIGHT_STEPS: Math.max(3, Math.round(steps / 3)) };
+}
+
 /**
  * Textured Earth for the Solar-System layer (kilometres, body-fixed axes):
  * Blue Marble day / Black Marble night with city lights, specular oceans,
@@ -229,7 +233,7 @@ export class EarthGlobe {
         uLutNorth: { value: new Vector3(0, 1, 0) },
         uLutUp: { value: new Vector3(0, 0, 1) },
       },
-      defines: { STEPS: atmosphereSteps, LIGHT_STEPS: Math.max(3, Math.round(atmosphereSteps / 3)) },
+      defines: atmosphereDefines(atmosphereSteps),
       vertexShader: /* glsl */ `
         ${LOGDEPTH_VERT_PARS}
         varying vec3 vPlanetPos;
@@ -418,6 +422,13 @@ export class EarthGlobe {
     // Hide the cloud deck when the camera is below it (it would look like a ceiling).
     const alt = _v.copy(u.uCamBody.value).length() - A_KM;
     if (alt < CLOUD_HEIGHT_KM * 2) this.clouds.visible = false;
+  }
+
+  /** Samples along each ray through the atmosphere (recompiles its shader). */
+  setAtmosphereSteps(steps: number): void {
+    if (this.atmosMat.defines.STEPS === steps) return;
+    this.atmosMat.defines = atmosphereDefines(steps);
+    this.atmosMat.needsUpdate = true;
   }
 
   /** Renders the sky LUT if needed (call once per frame before the main render). */

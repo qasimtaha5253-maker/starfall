@@ -6,10 +6,11 @@
  * space into the normal start view (see nav/IntroFall).
  *
  * Shown once per browser session, never for deep links; any tap, click, key
- * or wheel skips it. With prefers-reduced-motion it is a plain fade.
+ * or wheel skips it. With reduced motion it is a plain fade.
  */
 import type { Engine } from '../engine/Engine';
 import { INTRO_DURATION } from '../nav/IntroFall';
+import { useSettings } from '../state/settings';
 
 export const INTRO_SEEN_KEY = 'starfall.introSeen';
 /** Longest we wait for assets before falling anyway (s). */
@@ -51,7 +52,7 @@ export function runIntro(engine: Engine): void {
     return;
   }
   markSeen();
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduced = useSettings.getState().reduceMotion;
   const started = performance.now();
   root.classList.add('intro-playing');
 

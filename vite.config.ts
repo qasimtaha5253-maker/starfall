@@ -1,7 +1,7 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
-import { pwaOptions } from './src/pwa/config';
+import { pwaOptions } from './src/pwa/config.ts';
 
 /**
  * Serves the Vercel functions in api/ from the dev server, so search behaves

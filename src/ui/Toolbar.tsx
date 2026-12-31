@@ -2,6 +2,7 @@ import { useStore, type Overlays } from '../state/store';
 import { shareCurrentView } from './InfoPanel';
 import { TimePanel } from './TimeControls';
 import { StarColorPicker } from './StarColors';
+import { SettingsPanel } from './SettingsPanel';
 
 const OVERLAY_ITEMS: { key: keyof Overlays; label: string; hint: string; section?: string }[] = [
   { key: 'borders', label: 'Borders', hint: 'Countries, coastlines, provinces', section: 'Earth' },
@@ -87,11 +88,12 @@ function LayersMenu() {
   );
 }
 
-/** Top-right buttons: bookmarks, share, credits; plus the toast line. */
+/** Top-right buttons, the panels they open, and the toast line. */
 export function Toolbar() {
   const bookmarksOpen = useStore((s) => s.bookmarksOpen);
   const layersOpen = useStore((s) => s.layersOpen);
   const timeOpen = useStore((s) => s.timeOpen);
+  const settingsOpen = useStore((s) => s.settingsOpen);
   const toast = useStore((s) => s.toast);
   const s = useStore.getState();
   return (
@@ -130,15 +132,17 @@ export function Toolbar() {
           ⤴<span className="tool-label">Share</span>
         </button>
         <button
-          className="tool glass"
-          title="Data sources and licences"
-          onClick={() => s.setCreditsOpen(true)}
+          className={`tool glass${settingsOpen ? ' active' : ''}`}
+          aria-pressed={settingsOpen}
+          title="Settings, controls and credits"
+          onClick={() => s.setSettingsOpen(!settingsOpen)}
         >
-          ⓘ<span className="tool-label">Credits</span>
+          ⚙&#xFE0E;<span className="tool-label">Settings</span>
         </button>
       </nav>
       {layersOpen && <LayersMenu />}
       {timeOpen && <TimePanel />}
+      {settingsOpen && <SettingsPanel />}
       {toast && (
         <div className="toast glass mono" role="status">
           {toast}

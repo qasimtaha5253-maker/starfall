@@ -1080,7 +1080,8 @@ button {
   font-weight: 600;
 }
 
-@media (max-width: 1180px) {
+/* Narrower than this, the labels would push the toolbar into the search bar. */
+@media (max-width: 1480px) {
   .tool-label {
     display: none;
   }
@@ -1091,9 +1092,13 @@ button {
   }
 }
 
-@media (min-width: 641px) and (max-width: 1000px) {
+/* Between the logotype and the toolbar. */
+@media (min-width: 641px) and (max-width: 1080px) {
   .search {
-    width: calc(100vw - 2 * (env(safe-area-inset-right) + 170px));
+    left: calc(env(safe-area-inset-left) + 178px);
+    right: calc(env(safe-area-inset-right) + 262px);
+    width: auto;
+    transform: none;
   }
 }
 
@@ -1410,6 +1415,11 @@ button {
 
   /* backdrop-filter layers over a full-screen WebGL canvas are expensive and,
      under GPU memory pressure, can stop being drawn on mobile browsers. */
+  /* No keyboard to press "/" on. */
+  .search-kbd {
+    display: none;
+  }
+
   .glass {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -1940,5 +1950,100 @@ button {
   .tool {
     min-width: 40px;
     height: 40px;
+  }
+}
+
+/* ---------- settings + help ---------- */
+.settings {
+  width: 320px;
+  padding: 6px 6px 10px;
+}
+
+.settings-group {
+  padding: 8px;
+}
+
+.settings-group .button {
+  margin-top: 8px;
+}
+
+.settings .layers-hint {
+  display: block;
+}
+
+.segments {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  margin: 8px 0 6px;
+  overflow: hidden;
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+}
+
+.segments button {
+  min-height: 44px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.segments button + button {
+  border-left: 1px solid var(--glass-border);
+}
+
+.segments button.active {
+  background: rgba(95, 243, 255, 0.16);
+  color: var(--hud-cyan);
+}
+
+.segments button:focus-visible {
+  outline: 2px solid var(--hud-cyan);
+  outline-offset: -2px;
+}
+
+.help-cols {
+  width: 760px;
+  max-width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 4px 28px;
+}
+
+.help-list {
+  margin: 0;
+}
+
+.help-list div {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 6px 0;
+  border-top: 1px solid rgba(95, 243, 255, 0.12);
+}
+
+.help-list dt {
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+
+.help-list dd {
+  margin: 0;
+  color: rgba(230, 251, 255, 0.75);
+  text-align: right;
+}
+
+.reduce-motion #ui-root *,
+.reduce-motion #labels-root * {
+  animation-duration: 0.01ms !important;
+  transition-duration: 0.01ms !important;
+}
+
+@media (max-width: 640px) {
+  .settings {
+    width: auto;
   }
 }

@@ -857,3 +857,21 @@ J2000)`; labels, search targets, fly-to, info-panel distances and the
   - Icons are drawn in `public/icons/icon.svg`; `node scripts/make-icons.mjs`
     renders the PNG sizes.
   - Two Python wheel files committed by mistake in Phase 1 (10 MB) are removed.
+- **Settings, quality and reduced motion (Phase 10).**
+  - ⚙ Settings takes the place of the ⓘ Credits button (a phone's toolbar has no
+    room for a sixth). It holds quality, motion, installing, the controls and the
+    credits.
+  - Quality is Auto unless chosen. Auto starts from a guess, lets the dynamic
+    resolution react first, then steps the tier (`src/engine/autoQuality.ts`):
+    down after 6 s too slow at the lowest resolution, up after 25 s with headroom,
+    never back to a tier that was too heavy. It remembers the tier. Phones go up
+    to Medium on Auto; High chosen by hand also draws at 2×. `?quality=` still wins.
+  - A tier change applies at once, except the globe's mesh and textures already
+    loaded.
+  - Reduced motion follows the system until set. Flights become a short fade:
+    even a quick zoom across space is the kind of motion people ask to avoid.
+  - `?` opens the controls, for touch or mouse.
+  - Fixed: every automatic resolution change showed one black frame (resizing the
+    canvas clears it, and it happened after drawing). It now happens before.
+  - Fixed: the search bar overlapped the toolbar on windows 641–1000 and
+    1181–1450 px wide.

@@ -52,7 +52,6 @@ describe('van Wijk & Nuij path', () => {
     const far = vanWijkPath(2.4e22, 100, 1e20);
     expect(flightDuration(far.S)).toBeGreaterThan(flightDuration(near.S));
     expect(flightDuration(far.S)).toBeLessThanOrEqual(14);
-    expect(flightDuration(far.S, true)).toBeLessThanOrEqual(2);
   });
 
   it('eases in and out', () => {

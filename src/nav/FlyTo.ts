@@ -18,6 +18,8 @@ interface Flight {
   target: Target;
   path: VanWijkPath;
   duration: number;
+  /** Fade instead of travelling. */
+  fade: boolean;
   elapsed: number;
   start: Attached;
   /** Start view orientation (ecliptic, or body-fixed if start is rotating). */
@@ -26,6 +28,9 @@ interface Flight {
   endOrientation: () => Quaternion;
   onArrive?: () => void;
 }
+
+/** Length of the fade that replaces a flight with reduced motion (s). */
+const FADE_DURATION = 0.9;
 
 const _p = new Vector3();
 const _c0 = new Vector3();
@@ -53,6 +58,7 @@ function lookQuaternion(dir: Vector3, up: Vector3, out = new Quaternion()): Quat
  */
 export class FlyTo {
   private flight: Flight | null = null;
+  /** Fade out here and in again there, instead of travelling. */
   reducedMotion = false;
 
   constructor(
@@ -71,6 +77,13 @@ export class FlyTo {
   /** 0..1 progress of the current flight. */
   get progress(): number {
     return this.flight ? Math.min(1, this.flight.elapsed / this.flight.duration) : 0;
+  }
+
+  /** How dark the view is during a fade: 0 = clear, 1 = black (half-way, when the view jumps). */
+  get veil(): number {
+    const f = this.flight;
+    if (!f?.fade) return 0;
+    return smootherstep(1 - Math.abs(2 * this.progress - 1));
   }
 
   cancel(): void {
@@ -144,8 +157,19 @@ export class FlyTo {
     }
 
     const path = vanWijkPath(c1.distanceTo(c0), w0, w1);
-    const duration = opts.duration ?? flightDuration(path.S, this.reducedMotion);
-    this.flight = { target, path, duration, elapsed: 0, start, q0, endOrientation, onArrive: opts.onArrive };
+    const fade = this.reducedMotion;
+    const duration = fade ? FADE_DURATION : (opts.duration ?? flightDuration(path.S));
+    this.flight = {
+      target,
+      path,
+      duration,
+      fade,
+      elapsed: 0,
+      start,
+      q0,
+      endOrientation,
+      onArrive: opts.onArrive,
+    };
   }
 
   /** Advances the flight and writes the camera pose. Returns false when idle. */
@@ -153,7 +177,8 @@ export class FlyTo {
     const f = this.flight;
     if (!f) return false;
     f.elapsed += dt;
-    const tau = Math.min(1, f.elapsed / f.duration);
+    const t = Math.min(1, f.elapsed / f.duration);
+    const tau = f.fade ? (t < 0.5 ? 0 : 1) : t;
     const s = f.path.S * smootherstep(tau);
     const u = this.world.universe;
 
@@ -182,7 +207,7 @@ export class FlyTo {
     _p.addScaledVector(_fwd, -w);
     this.camera.setHelioPose(u, _p, q);
 
-    if (tau >= 1) {
+    if (t >= 1) {
       const done = f.onArrive;
       this.flight = null;
       done?.();

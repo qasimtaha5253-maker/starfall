@@ -8,6 +8,7 @@ import { ErrorBoundary } from './ui/ErrorBoundary';
 import { installViewportGuard } from './ui/viewportGuard';
 import { runIntro } from './ui/intro';
 import { registerServiceWorker } from './pwa/register';
+import './pwa/install';
 import './ui/styles.css';
 
 const canvas = document.getElementById('starfall-canvas') as HTMLCanvasElement;

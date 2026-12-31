@@ -16,7 +16,7 @@
     "verbatimModuleSyntax": true,
     "resolveJsonModule": true,
     "skipLibCheck": true,
-    "allowImportingTsExtensions": false,
+    "allowImportingTsExtensions": true,
     "useDefineForClassFields": true,
     "types": ["vite/client", "vite-plugin-pwa/client", "node"],
     "noEmit": true
