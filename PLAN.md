@@ -163,7 +163,7 @@ src/
   - [x] 7. Relativistic aberration, Doppler shift and beaming in free flight.
   - [x] 8. Photographic star glow, diffraction spikes, subtle lens flare.
   - [x] 9. Star colour modes with a legend.
-- [ ] **10. Polish & ship** — installable PWA, quality tiers, in-app credits panel,
+- [x] **10. Polish & ship** — installable PWA, quality tiers, in-app credits panel,
       reduced-motion support, README, final QA.
 
 ---
@@ -875,3 +875,20 @@ J2000)`; labels, search targets, fly-to, info-panel distances and the
     canvas clears it, and it happened after drawing). It now happens before.
   - Fixed: the search bar overlapped the toolbar on windows 641–1000 and
     1181–1450 px wide.
+- **Final QA (Phase 10).** Measured at a steady 60 fps in the real app:
+  - One unbroken zoom from 2 m above Toronto to beyond Andromeda and back changes
+    the height by at most 5 % per frame (`src/nav/zoomJourney.test.ts`). Two faults
+    fixed to get there:
+    - Leaving Earth's surroundings (670,000 km) moved the view 7 times further in
+      one frame, as the pace switched from the distance to Earth to the distance to
+      the Sun. It now follows the closest body, so Earth to the Sun's distance takes
+      a few more turns of the wheel, the same as coming back.
+    - Coming back from the galaxies stopped thousands of AU short: from there
+      rounding makes rays "hit" planets they miss. Beyond 100,000 radii the aim is
+      the planet itself, and the one you left comes first.
+  - Links typed by hand find `andromeda`, spacecraft and exoplanets. A link that
+    leads nowhere says so.
+  - GPU objects stay level over repeated trips (12 textures, 55 geometries), so
+    layers out of sight are not disposed of.
+  - Not measured here: frame rates on real phones and laptops, and anything that
+    needs the Google keys (3D buildings, Street View).

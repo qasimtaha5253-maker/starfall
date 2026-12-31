@@ -17,6 +17,7 @@ import {
   planetRadiusM,
   semiMajorAxisAU,
   skyBasisEcliptic,
+  planetAliases,
   type ExoHost,
   type ExoPlanet,
   type ExoplanetCatalog,
@@ -24,6 +25,8 @@ import {
 import {
   orbitSummary,
   segmentAt,
+  craftTargetId,
+  SPACECRAFT,
   spacecraftInfo,
   type SpacecraftEphemeris,
   type SpacecraftId,
@@ -645,8 +648,8 @@ export class TargetRegistry {
   }
 
   /**
-   * Finds a catalogue object by URL slug ("mars", "andromeda-galaxy", "sirius").
-   * Returns its target id, or null.
+   * Finds an object by URL slug ("mars", "andromeda", "sirius", "trappist-1-e",
+   * "voyager-1"). Returns its target id, or null.
    */
   findBySlug(slug: string, includeDynamic = true): string | null {
     const u = this.src.universe;
@@ -655,7 +658,8 @@ export class TargetRegistry {
     const gal = this.src.galaxies;
     for (let i = 0; i < gal.length; i++) {
       const g = gal[i];
-      if (slugify(g.name) === slug || g.aliases.some((a) => slugify(a) === slug))
+      const name = slugify(g.name);
+      if (name === slug || name === `${slug}-galaxy` || g.aliases.some((a) => slugify(a) === slug))
         return g.self ? 'galaxy:milky-way' : `galaxy:${i}`;
     }
     if (slug === 'milky-way') return 'galaxy:milky-way';
@@ -667,7 +671,17 @@ export class TargetRegistry {
     }
     const star = this.src.stars?.names.find((n) => slugify(n.n) === slug || (n.d && slugify(n.d) === slug));
     if (star) return `star:${star.i}`;
-    if (includeDynamic) for (const t of this.dynamic.values()) if (slugify(t.name) === slug) return t.id;
+    if (!includeDynamic) return null;
+    for (const t of this.dynamic.values()) if (slugify(t.name) === slug) return t.id;
+    const craft = SPACECRAFT.find(
+      (c) => this.src.spacecraft?.has(c.id) && [c.id, c.name, ...c.aliases].some((n) => slugify(n) === slug),
+    );
+    if (craft) return craftTargetId(craft.id);
+    for (const h of this.src.exoplanets?.hosts ?? []) {
+      if ([h.n, ...hostAliases(h.n)].some((n) => slugify(n) === slug)) return exoHostId(h);
+      const p = h.p.find((p) => [p.n, ...planetAliases(h, p)].some((n) => slugify(n) === slug));
+      if (p) return exoPlanetId(h, p);
+    }
     return null;
   }
 

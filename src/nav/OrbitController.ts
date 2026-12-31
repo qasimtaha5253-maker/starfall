@@ -28,6 +28,8 @@ export const MIN_ALTITUDE = 1.7;
  * (46.5 Gly radius) as a ball, even on a portrait phone.
  */
 export const MAX_DISTANCE = 300 * METERS_PER_GLY;
+/** Beyond this distance (radii) a ray and a body can't be tested against each other in float64. */
+const PICK_RANGE_RADII = 1e5;
 /** Within this many radii of the focused body's surface, the globe camera is in charge. */
 export const GLOBE_RANGE_RADII = 40;
 const INERTIA_HALF_LIFE = 0.18; // s
@@ -908,8 +910,10 @@ export class OrbitController implements GestureHandler {
     }
     // Straight back along the pointer ray: whatever is under the pointer stays
     // there (no turning), and zooming back in retraces the same path.
-    const alt = Math.max(focus.altitude, MIN_ALTITUDE);
-    const back = Math.min(alt * (Math.exp(-z) - 1), Math.max(MAX_DISTANCE - alt, 0));
+    // Paced by the closest body, which changes smoothly: the body in charge goes
+    // from Earth to the Sun, 200 times further away, from one frame to the next.
+    const alt = Math.max(Math.min(nearest.altitude, focus.altitude), MIN_ALTITUDE);
+    const back = Math.min(alt * (Math.exp(-z) - 1), Math.max(MAX_DISTANCE - focus.altitude, 0));
     cam.position.addScaledVector(world.rayFromScreen(x, y, _v), -back);
   }
 
@@ -917,20 +921,28 @@ export class OrbitController implements GestureHandler {
     const world = this.world;
     const cam = world.camera;
     const dir = world.rayFromScreen(x, y);
-    const hit = world.pick(cam.position, dir);
+    const picked = world.pick(cam.position, dir);
+    // From light-years away rounding makes rays "hit" bodies they miss by far.
+    const hit = picked && picked.distance < picked.body.radius * PICK_RANGE_RADII ? picked : null;
     const deep = this.deepPivot(dir, x, y);
     if (deep && (!hit || hit.distance > world.deepFocus()!.distance)) return deep;
-    if (hit)
-      return { kind: 'surface', body: hit.body, local: this.toLocal(hit.body, hit.point), dir, steer: false };
+    const surface = (body: BodyState, local: Vector3, along: Vector3): FreePivot => ({
+      kind: 'surface',
+      body,
+      local,
+      dir: along,
+      steer: false,
+    });
+    if (hit) return surface(hit.body, this.toLocal(hit.body, hit.point), dir);
     // Zoom magnetism: a body just beside the pointer (too small to hit) is the
     // target; moving straight toward it keeps it where it is on screen.
     const snap = world.snapTarget(dir, 28, this.homeBody);
     if (snap) {
+      const facing = this.toLocal(snap.body, cam.position);
+      if (facing.length() > snap.body.radius * PICK_RANGE_RADII)
+        return surface(snap.body, facing.setLength(snap.body.radius), snap.dir);
       const h = world.pick(cam.position, snap.dir);
-      if (h) {
-        const local = this.toLocal(h.body, h.point);
-        return { kind: 'surface', body: h.body, local, dir: snap.dir, steer: false };
-      }
+      if (h) return surface(h.body, this.toLocal(h.body, h.point), snap.dir);
     }
     return { kind: 'free', body: null, local: new Vector3(), dir, steer: false };
   }
