@@ -9,6 +9,7 @@ import type { SbdbResponse } from '../../api/sbdb';
 import { placeSpec, splitId, type Target } from '../nav/targets';
 import { resolveName } from '../search/sesame';
 import { decodeView, encodeView, type ViewState } from './deeplink';
+import { useStore } from './store';
 
 const WRITE_INTERVAL_MS = 1000;
 
@@ -57,7 +58,13 @@ export async function applyView(engine: Engine, v: ViewState): Promise<boolean> 
     return true;
   }
   await engine.catalogsReady;
-  const id = v.target ? await resolveTargetId(engine, v.target) : engine.targets.findBySlug(v.slug);
+  const bySlug = async () =>
+    engine.targets.findBySlug(v.slug) ??
+    // Spacecraft and exoplanets have files of their own, which may still be on their way.
+    (await Promise.all([engine.spacecraftReady, engine.exoplanetsReady]).then(() =>
+      engine.targets.findBySlug(v.slug),
+    ));
+  const id = v.target ? await resolveTargetId(engine, v.target) : await bySlug();
   const base = id ? engine.targets.resolve(id) : null;
   if (!id || !base) return false;
   // Same object, but the camera sits at the linked distance and direction.
@@ -85,10 +92,11 @@ export function initDeepLinks(engine: Engine): void {
 
   const apply = async (hash: string) => {
     const v = decodeView(hash);
-    if (!v) return;
+    const lost = () => useStore.getState().showToast('That link’s place could not be found');
+    if (!v) return lost();
     applying = true;
     try {
-      await applyView(engine, v);
+      if (!(await applyView(engine, v))) lost();
     } finally {
       last = hash;
       applying = false;
