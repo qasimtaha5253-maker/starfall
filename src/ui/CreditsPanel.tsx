@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useStore } from '../state/store';
+import { Modal } from './Modal';
 
 /** Inline markdown: links ([t](u), <u>), **bold**, `code`. Text is never injected as HTML. */
 function inline(text: string, key = 0): ReactNode[] {
@@ -96,21 +97,9 @@ export function CreditsPanel() {
       .catch(() => setMd('# Credits\n\nCredits could not be loaded.'));
   }, [open, md]);
   if (!open) return null;
-  const close = () => useStore.getState().setCreditsOpen(false);
   return (
-    <div className="modal-backdrop" onClick={close}>
-      <div
-        className="credits panel"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Credits"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <button className="icon-button credits-close" aria-label="Close credits" onClick={close}>
-          ×
-        </button>
-        {md ? renderCredits(md) : <p>Loading…</p>}
-      </div>
-    </div>
+    <Modal label="Credits" onClose={() => useStore.getState().setCreditsOpen(false)}>
+      {md ? renderCredits(md) : <p>Loading…</p>}
+    </Modal>
   );
 }

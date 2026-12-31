@@ -129,8 +129,8 @@ export class AsteroidBelt {
    * public/data/asteroids.bin (8 floats per object: a [AU], e, i, Ω, ω, M at
    * epoch [rad], n [rad/day], H), sorted brightest first.
    */
-  setRealOrbits(elements: Float32Array, epochDaysSinceJ2000: number, maxCount: number): void {
-    const n = Math.min(Math.floor(elements.length / 8), maxCount);
+  setRealOrbits(elements: Float32Array, epochDaysSinceJ2000: number): void {
+    const n = Math.floor(elements.length / 8);
     const orbit = new Float32Array(n * 4);
     const orbit2 = new Float32Array(n * 4);
     for (let k = 0; k < n; k++) {
@@ -155,6 +155,12 @@ export class AsteroidBelt {
     g.setDrawRange(0, n);
     this.material.uniforms.uEpoch.value = epochDaysSinceJ2000;
     this.real = true;
+  }
+
+  /** Draws at most `n` asteroids: the brightest ones, once the real orbits are in. */
+  setLimit(n: number): void {
+    const count = this.points.geometry.getAttribute('position').count;
+    this.points.geometry.setDrawRange(0, Math.min(n, count));
   }
 
   /** @param daysSinceJ2000 simulation time; @param opacity visibility 0..1 */

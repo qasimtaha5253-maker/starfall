@@ -80,7 +80,6 @@ export function smootherstep(t: number): number {
  * Flight duration (s) for a path: logarithmic in the scale range, clamped.
  * Reduced motion gives shorter, simpler flights.
  */
-export function flightDuration(S: number, reducedMotion = false): number {
-  if (reducedMotion) return Math.min(2.0, 0.8 + 0.08 * S);
+export function flightDuration(S: number): number {
   return Math.min(14, Math.max(2.2, 1.4 + 0.42 * S));
 }
